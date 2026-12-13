@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Use the Windows file functions when building for Windows directly.
 #if defined(_WIN32) && !defined(__CYGWIN__) && !defined(__MSYS__)
 #include <fcntl.h>
 #include <io.h>
@@ -21,6 +22,7 @@
 #define SAVE_PATH "save.txt"
 #define GOBLIN_HEALTH_TAG "goblin-health"
 
+// This tries numbered names until it opens a new temporary save file.
 static FILE *openSave(char path[32]) {
     for (int i = 0; i < 64; i++) {
         snprintf(path, 32, SAVE_PATH ".tmp.%d", i);
@@ -40,6 +42,7 @@ static FILE *openSave(char path[32]) {
     return NULL;
 }
 
+// This puts the completed temporary file in place of save.txt.
 static int replaceSave(const char *path) {
 #ifdef WINDOWS_SAVE
     return MoveFileExA(path, SAVE_PATH, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
@@ -48,10 +51,12 @@ static int replaceSave(const char *path) {
 #endif
 }
 
+// This checks whether a byte is allowed in a saved line of text.
 static int isTextByte(int ch) {
     return (ch >= ' ' || ch == '\t') && ch != 127;
 }
 
+// This checks that the text ends inside the space reserved for it.
 static int validText(const char *text, size_t size) {
     for (size_t i = 0; i < size; i++) {
         unsigned char ch = (unsigned char)text[i];
@@ -61,6 +66,7 @@ static int validText(const char *text, size_t size) {
     return 0;
 }
 
+// This checks that the player, world, and saved records have usable values.
 static int validState(const GameState *game) {
     const Player *p = &game->player;
     if (isWall(p->x, p->y) || p->health < 0 || p->health > 100 ||
@@ -110,6 +116,7 @@ static int validState(const GameState *game) {
     return 1;
 }
 
+// This writes all goblin health values when one of them has taken damage.
 static void writeGoblinHealth(FILE *fp, const GameState *game) {
     int changed = 0;
     for (int i = 0; i < game->objectCount; i++) {
@@ -129,6 +136,7 @@ static void writeGoblinHealth(FILE *fp, const GameState *game) {
     fputc('\n', fp);
 }
 
+// This writes the player, world, and recent chat to the open save file.
 static void writeGame(FILE *fp, const GameState *game) {
     int i, row, col;
 
@@ -158,6 +166,7 @@ static void writeGame(FILE *fp, const GameState *game) {
                 game->stars[i].vy, game->stars[i].frame);
     }
 
+    // Keep the turn and the current random number so combat can continue after a load.
     fprintf(fp, "world %u %" PRIu32 "\n", game->turn, game->randomState);
 
     fprintf(fp, "history %zu %zu\n", game->history.count, game->history.next);
@@ -181,6 +190,7 @@ static void writeGame(FILE *fp, const GameState *game) {
     writeGoblinHealth(fp, game);
 }
 
+// This writes the new save to a temporary file and checks that it finished.
 int saveGame(const GameState *game) {
     char path[32];
     if (game == NULL || !validState(game)) return 0;
@@ -189,6 +199,7 @@ int saveGame(const GameState *game) {
     if (fp == NULL) return 0;
 
     writeGame(fp, game);
+    // Check that writing and closing worked before replacing the old save.
     int written = !ferror(fp);
     if (fclose(fp) == 0 && written && replaceSave(path)) return 1;
 
@@ -196,11 +207,13 @@ int saveGame(const GameState *game) {
     return 0;
 }
 
+// This accepts a newline on its own or after a carriage return.
 static int isLineEnd(FILE *fp, int ch) {
     if (ch == '\r') ch = fgetc(fp);
     return ch == '\n';
 }
 
+// This reads a complete line that fits in the space given to it.
 static int readLine(FILE *fp, char *buf, size_t size) {
     size_t len = 0;
     int ch;
@@ -213,6 +226,7 @@ static int readLine(FILE *fp, char *buf, size_t size) {
     return isLineEnd(fp, ch);
 }
 
+// This skips whitespace and returns the next byte or the end of the file.
 static int nextNonspace(FILE *fp) {
     int ch;
     do {
@@ -221,8 +235,10 @@ static int nextNonspace(FILE *fp) {
     return ch;
 }
 
+// This reads the optional goblin health line at the end of the save.
 static int readGoblinHealth(FILE *fp, GameState *game) {
     int ch = nextNonspace(fp);
+    // A save that ends here uses the starting health for each goblin.
     if (ch == EOF) return !ferror(fp);
 
     char line[sizeof GOBLIN_HEALTH_TAG + DICT_MAX * 4];
@@ -249,6 +265,7 @@ static int readGoblinHealth(FILE *fp, GameState *game) {
     return *value == '\0' && nextNonspace(fp) == EOF && !ferror(fp);
 }
 
+// This reads one whole word of up to 31 bytes from the save.
 static int readWord(FILE *fp, char word[32]) {
     int start, end;
     if (fscanf(fp, " %n%31s%n", &start, word, &end) != 1 ||
@@ -259,11 +276,13 @@ static int readWord(FILE *fp, char word[32]) {
     return isspace(ch) && ungetc(ch, fp) != EOF;
 }
 
+// This checks that the next word is the name of the expected record.
 static int readTag(FILE *fp, const char *tag) {
     char word[32];
     return readWord(fp, word) && strcmp(word, tag) == 0;
 }
 
+// This reads the numbers for the fields listed by the caller.
 static int readInts(FILE *fp, int *const fields[], size_t count) {
     for (size_t i = 0; i < count; i++) {
         char word[32], *end;
@@ -277,6 +296,7 @@ static int readInts(FILE *fp, int *const fields[], size_t count) {
     return 1;
 }
 
+// This reads a whole number from zero up to the given limit.
 static int readCounter(FILE *fp, uintmax_t *number, uintmax_t maximum) {
     char word[32], *end;
     if (!readWord(fp, word) || word[0] == '-') return 0;
@@ -287,6 +307,7 @@ static int readCounter(FILE *fp, uintmax_t *number, uintmax_t maximum) {
     return 1;
 }
 
+// This reads one complete number for a bee's movement.
 static int readFloat(FILE *fp, float *value) {
     char word[32], *end;
     if (!readWord(fp, word)) return 0;
@@ -294,6 +315,7 @@ static int readFloat(FILE *fp, float *value) {
     return end != word && *end == '\0';
 }
 
+// This reads the game records in the same order they were saved.
 static int readGame(FILE *fp, GameState *game) {
     Player *p = &game->player;
     int *player[] = {&p->x, &p->y, &p->health, &p->torch};
@@ -356,11 +378,13 @@ static int readGame(FILE *fp, GameState *game) {
     return readGoblinHealth(fp, game) && validState(game);
 }
 
+// This loads a saved game after checking that its data is usable.
 int loadGame(GameState *game) {
     if (game == NULL) return 0;
     FILE *fp = fopen(SAVE_PATH, "rb");
     if (fp == NULL) return 0;
 
+    // Read into a separate game first so a damaged file cannot replace the current one.
     GameState tmp;
     gameInit(&tmp);
     int loaded = readGame(fp, &tmp);
@@ -370,6 +394,7 @@ int loadGame(GameState *game) {
     return 1;
 }
 
+// This adds a command to history and keeps only the newest ten.
 void addHistory(CommandHistory *history, const char *command) {
     if (*command == '\0') return;
 
@@ -379,12 +404,14 @@ void addHistory(CommandHistory *history, const char *command) {
         history->count++;
 }
 
+// This finds a saved command by counting from the oldest one.
 const char *historyAt(const CommandHistory *history, size_t index) {
     if (index >= history->count) return NULL;
     return history->entries[(history->next + HISTORY_CAPACITY - history->count + index) %
                             HISTORY_CAPACITY];
 }
 
+// This prints the commands in the order the player entered them.
 void printHistory(const CommandHistory *history) {
     size_t i;
 

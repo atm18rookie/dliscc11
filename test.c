@@ -20,12 +20,14 @@
 static int failures = 0;
 static int checks = 0;
 
+// This prints the result of one check and counts any failure.
 static void check(const char *name, int ok) {
     checks++;
     printf("%-40s %s\n", name, ok ? "PASS" : "FAIL");
     if (!ok) failures++;
 }
 
+// This checks that the player can move and that health stays in range.
 static void testPlayer(void) {
     Player player;
     int health = 99;
@@ -37,6 +39,7 @@ static void testPlayer(void) {
     check("player cannot pass through a pillar", player.x == 12 && player.y == 3);
     playerMove(&player, 0, 1);
     check("player can move to adjacent floor", player.x == 12 && player.y == 4);
+    // Try large and negative health changes.
     healHealth(&health, INT_MAX);
     check("large heal saturates without overflow", health == 100);
     damageHealth(&health, -50);
@@ -47,6 +50,7 @@ static void testPlayer(void) {
     check("negative healing is ignored", health == 0);
 }
 
+// This checks the first step on a route and what happens when a route is blocked.
 static void testPathfinding(void) {
     int nextX = -9;
     int nextY = -9;
@@ -71,11 +75,13 @@ static void testPathfinding(void) {
           floorChar(1, 1, 0) != floorChar(1, 1, 1));
 }
 
+// This checks that history keeps the ten latest commands in order.
 static void testHistory(void) {
     CommandHistory history = {0};
     char entry[HISTORY_ENTRY_SIZE];
     int correctOrder = 1;
     check("empty history has no entry", historyAt(&history, 0) == NULL);
+    // Add more than ten commands so the list has to wrap.
     for (int i = 0; i < 12; i++) {
         snprintf(entry, sizeof entry, "command %d", i);
         addHistory(&history, entry);
@@ -98,6 +104,7 @@ static void testHistory(void) {
     printHistory(&history);
 }
 
+// This checks valid commands, bad input, and the end of the stream.
 static void testCommandInput(void) {
     const char input[] = " \tW \r\n\nabcdefghijk\na\0b\n\033d\nq\nz";
     char line[8];
@@ -125,6 +132,7 @@ static void testCommandInput(void) {
     fclose(file);
 }
 
+// This checks that chat keeps the latest six messages for one game.
 static void testChatState(void) {
     ChatState chat = {0};
     ChatState other = {0};
@@ -145,6 +153,7 @@ static void testChatState(void) {
     check("chat logs belong to individual games", other.count == 0);
 }
 
+// This writes test text to the save file.
 static int writeSaveText(const char *text) {
     FILE *file = fopen("save.txt", "w");
     if (file == NULL) return 0;
@@ -152,6 +161,7 @@ static int writeSaveText(const char *text) {
     return fclose(file) == 0 && wrote;
 }
 
+// This reads the whole save into a test buffer.
 static int readSaveText(char *text, size_t capacity) {
     FILE *file = fopen("save.txt", "r");
     if (file == NULL) return 0;
@@ -161,6 +171,7 @@ static int readSaveText(char *text, size_t capacity) {
     return fclose(file) == 0 && ended;
 }
 
+// This replaces one line so we can test a damaged save.
 static int replaceSaveLine(const char *snapshot, const char *tag, const char *line) {
     const char *begin = snapshot;
     size_t tagLength = strlen(tag);
@@ -179,6 +190,7 @@ static int replaceSaveLine(const char *snapshot, const char *tag, const char *li
     return fclose(file) == 0 && wrote;
 }
 
+// This writes the older save format to check how the loader handles it.
 static int writeLegacySave(const GameState *game) {
     FILE *file = fopen("save.txt", "w");
     if (file == NULL) return 0;
@@ -197,10 +209,12 @@ static int writeLegacySave(const GameState *game) {
     return fclose(file) == 0 && wrote;
 }
 
+// This checks that a save restores the game and a bad save leaves it alone.
 static void testPersistence(void) {
     char directory[] = "/tmp/bitscene-tests-XXXXXX";
     char snapshot[8192] = "";
     char fileContents[8192];
+    // Use a separate folder so these checks leave existing saves alone.
     int originalDir = open(".", O_RDONLY);
     if (originalDir == -1) {
         check("open original working directory", 0);
@@ -225,6 +239,7 @@ static void testPersistence(void) {
     gameInit(&loaded);
     check("loading a missing file leaves game initialized",
           loadGame(&loaded) == 0 && loaded.player.health == 100);
+    // Change several game values so the load has something to restore.
     saved.player.x = 3;
     saved.player.y = 4;
     saved.player.health = 77;
@@ -288,6 +303,7 @@ static void testPersistence(void) {
           loaded.scenario.available &&
           memcmp(loaded.scenario.image, saved.scenario.image, sizeof loaded.scenario.image) == 0);
 
+    // Keep a good copy before trying older formats and damaged records.
     check("read successful save for failure fixtures", readSaveText(snapshot, sizeof snapshot));
     check("complete plain-text save accepts earlier six-place npc floats",
           replaceSaveLine(snapshot, "npc ", "npc 9 9 7 0 1 -1 0 1 1 0.123457 0.876543") &&
@@ -328,6 +344,7 @@ static void testPersistence(void) {
     check("unsupported five-field npc save leaves live state intact",
           writeLegacySave(&saved) &&
           loadGame(&loaded) == 0 && memcmp(&before, &loaded, sizeof loaded) == 0);
+    // Put a directory at the save path to make replacement fail.
     check("create directory in place of save file",
           remove("save.txt") == 0 && mkdir("save.txt", 0700) == 0);
     check("failed save leaves existing target intact",
@@ -338,11 +355,13 @@ static void testPersistence(void) {
     check("failed save leaves no temporary file", rmdir(directory) == 0);
 }
 
+// This runs the main checks for the map, characters, and animations.
 static void runTests(void) {
     char grid[ROWS][COLS];
     ChatState chat = {0};
     ScenarioMemory scenario = {0};
 
+    // Start with the canvas edges and the brightness range.
     wipeCanvas(grid);
     stampChar(grid, ROWS - 1, COLS - 1, '@');
     check("stamp at last square works", grid[ROWS - 1][COLS - 1] == '@');
@@ -366,6 +385,7 @@ static void runTests(void) {
         check("heal clamps at 100 (invalid)", hp == 100);
     }
 
+    // Check the walls and make sure every floor tile can be reached.
     check("corner (0,0) is wall", isWall(0, 0) == 1);
     check("corner (COLS-1,ROWS-1) is wall", isWall(COLS - 1, ROWS - 1) == 1);
     check("(5,5) is floor", isWall(5, 5) == 0);
@@ -386,6 +406,7 @@ static void runTests(void) {
     check("hash deterministic", hashWord("bee") == hashWord("bee"));
     check("hash differs per word", hashWord("bee") != hashWord("ant"));
 
+    // Use a fresh dictionary to check where objects appear and can be picked up.
     {
         Dictionary3D dict[DICT_MAX];
         int count = 0, i;
@@ -419,6 +440,7 @@ static void runTests(void) {
               grid[8][30] == 't' && lookupObject(dict, count, 30, 8) == NULL);
     }
 
+    // Try different bee moods and distances before checking how they move.
     {
         Npc b;
         npcInit(&b, 10, 10, 0);
@@ -475,6 +497,7 @@ static void runTests(void) {
         check("distant bee uses far symbol", npcSymbol(&b, 35, 10) == ':');
     }
 
+    // Check that a sprite repeats with the same seed and bounces off the floor.
     {
         Sprite sp;
         char r1[3][6], r2[3][6];
@@ -503,6 +526,7 @@ static void runTests(void) {
         check("near sprite is drawn", drawn > 1);
         check("physics: floor bounce flips speed up", sp.vy < 0);
 
+        // Try a few general chat topics and a message with no match.
         check("chat routes 'torch' to torch topic", strstr(chatBot("where is the torch?"), "torch") != NULL);
         check("chat routes 'hello' to greeting", strstr(chatBot("hello there"), "hello") != NULL);
         check("chat routes 'goblin' to goblin topic", strstr(chatBot("is the goblin nice"), "goblin") != NULL);
@@ -515,11 +539,13 @@ static void runTests(void) {
         dreamPicture("test the dream picture");
     }
 
+    // Run the separate checks for input, history, chat, and saving.
     testHistory();
     testCommandInput();
     testChatState();
     testPersistence();
 
+    // Check bee replies and print a sample panel.
     {
         Npc bee;
         const char *r;
@@ -538,6 +564,7 @@ static void runTests(void) {
         chatBotShow("hello");
     }
 
+    // Check the still picture made from the words.
     {
         char b1[5][12], b2[5][12], b3[5][12];
         int i, stars = 0;
@@ -558,6 +585,7 @@ static void runTests(void) {
         wordBitmapShow("hello bee");
     }
 
+    // Compare one video frame with a later frame and a different sentence.
     {
         char f0a[5][12], f0b[5][12], f1[5][12], other[5][12];
         int i, valid = 1, ink = 0;
@@ -581,6 +609,7 @@ static void runTests(void) {
         chatVideoShow(&chat);
     }
 
+    // Check the action templates and where their molds appear on the map.
     {
         int count = -1;
         Dictionary3D molds[DICT_MAX];
@@ -624,6 +653,7 @@ static void runTests(void) {
         check("action choice returns a defined entry", actionById(actionChoose("slash", 1)) != NULL);
     }
 
+    // Check how a sentence picks a scene and how the picture changes.
     {
         int scount = -1, ok;
         char a[SCEN_ROWS][SCEN_COLS], b[SCEN_ROWS][SCEN_COLS];
@@ -662,6 +692,7 @@ static void runTests(void) {
     printCanvas(grid);
 }
 
+// This runs the suite in a temporary folder and reports the final result.
 int main(void) {
     char directory[] = "/tmp/bitscene-suite-XXXXXX";
     int originalDir = open(".", O_RDONLY);

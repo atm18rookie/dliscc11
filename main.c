@@ -7,16 +7,16 @@
 #include "gen.h"
 #include "saveGame.h"
 
+// These sizes leave room for the health bar and the status text around it.
 enum { HEALTH_BAR_WIDTH = 20, HUD_LINE_SIZE = 48 };
 
-
-
-//this for locatinbg chest and torch and objects in one array finding the dictionary 
+// This keeps the chest and torch handy for the map and the status display.
 typedef struct Landmarks {
     const Dictionary3D *chest;
     const Dictionary3D *torch;
 } Landmarks;
 
+// This finds the chest and torch records so we can show their current state.
 static Landmarks gameLandmarks(const GameState *game) {
     Landmarks landmarks = {NULL, NULL};
 
@@ -30,10 +30,10 @@ static Landmarks gameLandmarks(const GameState *game) {
     return landmarks;
 }
 
-
-//this for print live status health bar visual reading alonsdie exact points HUD landmark and health information bees goblin and general chat prompt 
+// This makes a health bar with one slot for every five points of health.
 static void formatHealthBar(int health, char line[HUD_LINE_SIZE]) {
     char bar[HEALTH_BAR_WIDTH + 1];
+    // Round up so a player with one point of health still sees one filled slot.
     int filled = (health + 4) / 5;
 
     for (int i = 0; i < HEALTH_BAR_WIDTH; i++)
@@ -42,6 +42,7 @@ static void formatHealthBar(int health, char line[HUD_LINE_SIZE]) {
     snprintf(line, HUD_LINE_SIZE, "Health [%s] %d/100", bar, health);
 }
 
+// This shows the goblins, player health, chest and torch above the prompt.
 static void showHud(const GameState *game) {
     Landmarks landmarks = gameLandmarks(game);
     char health[HUD_LINE_SIZE];
@@ -66,6 +67,7 @@ static void showHud(const GameState *game) {
     }
 }
 
+// This prints the prompt and makes sure it appears before we wait for input.
 static void showPrompt(const GameState *game, const char *prompt) {
     putchar('\n');
     showHud(game);
@@ -73,6 +75,7 @@ static void showPrompt(const GameState *game, const char *prompt) {
     fflush(stdout);
 }
 
+// This plays an action with the current health, items and any line someone says.
 static void playScene(const GameState *game, int action, const char *speaker,
                       const char *line, char opponent) {
     Landmarks landmarks = gameLandmarks(game);
@@ -88,14 +91,19 @@ static void playScene(const GameState *game, int action, const char *speaker,
     actionPlayScene(action, game->turn, &scene);
 }
 
+// This keeps track of who was nearby when we checked for encounters.
 typedef struct EncounterView {
+    // Each bee gets one bit so we can spot a bee that just came into range.
     unsigned nearbyBees;
+    // These indexes are -1 when there is no bee or goblin in reach.
     int nearestBee;
     int goblin;
 } EncounterView;
 
+// This finds the nearest living bee and a goblin the player can reach.
 static EncounterView gameEncounterView(const GameState *game) {
     const Player *player = &game->player;
+    // Four tiles squared is 16, so we can compare distances without a square root.
     const int rangeSquared = 16;
     int nearestDistanceSquared = rangeSquared + 1;
     EncounterView view = {
@@ -120,6 +128,7 @@ static EncounterView gameEncounterView(const GameState *game) {
     return view;
 }
 
+// This applies a goblin bite and halves its damage when the player has the torch.
 static int goblinBite(GameState *game, const Dictionary3D *goblin) {
     Player *player = &game->player;
     int damage = player->torch ? goblin->effect / 2 : goblin->effect;
@@ -130,6 +139,7 @@ static int goblinBite(GameState *game, const Dictionary3D *goblin) {
     return damage;
 }
 
+// This applies the effect of the object on the player's current tile.
 static void applyEncounter(GameState *game) {
     Player *player = &game->player;
     Dictionary3D *object = lookupObject(game->objects, game->objectCount,
@@ -138,9 +148,11 @@ static void applyEncounter(GameState *game) {
     if (object == NULL) {
         return;
     }
+    // Use up the tile effect so it does not trigger every time we step here.
     object->alive = 0;
 
     if (strcmp(object->relation, "heal") == 0) {
+        // Keep the old health so we can show the actual gain after the cap.
         int before = player->health;
         actionShow(ACTION_HEAL, game->turn);
         healHealth(&player->health, object->effect);
@@ -157,6 +169,7 @@ static void applyEncounter(GameState *game) {
     }
 }
 
+// This runs one turn of tile effects, bee movement and falling stars.
 static void gameAdvance(GameState *game) {
     Player *player = &game->player;
     int index;
@@ -166,17 +179,20 @@ static void gameAdvance(GameState *game) {
     if (player->health <= 0) {
         return;
     }
+    // Take the torch before the bees choose what to do on this turn.
     applyEncounter(game);
     if (player->health <= 0) {
         return;
     }
 
+    // Let each bee pick a plan before counting how many can sting the player.
     for (index = 0; index < NPC_COUNT; index++) {
         npcThink(&game->swarm[index], player->x, player->y, player->torch);
         npcMove(&game->swarm[index]);
     }
     adjacentBees = npcCountAdjacent(game->swarm, NPC_COUNT, player->x, player->y);
     if (adjacentBees > 0) {
+        // Each living bee on or beside the player adds five damage to the sting.
         int damage = 5 * adjacentBees;
         damageHealth(&player->health, damage);
         playScene(game, ACTION_STING, "swarm", "We sting together!", '\0');
@@ -186,6 +202,7 @@ static void gameAdvance(GameState *game) {
         return;
     }
 
+    // Move the stars and send any caught star back to the top.
     for (index = 0; index < STAR_COUNT; index++) {
         Sprite *star = &game->stars[index];
         int dx;
@@ -205,10 +222,12 @@ static void gameAdvance(GameState *game) {
     }
 }
 
+// This gives a normal hit of 10 or a critical hit of 20 when the remainder is zero.
 static int attackDamage(GameState *game) {
     return gameRandom(game) % 5u == 0u ? 20 : 10;
 }
 
+// This fights the reachable goblin and tells us if the fight used a turn.
 static int gameFightGoblin(GameState *game) {
     int index = goblinInReach(game->objects, game->objectCount,
                               game->player.x, game->player.y);
@@ -218,9 +237,11 @@ static int gameFightGoblin(GameState *game) {
     }
 
     Dictionary3D *goblin = &game->objects[index];
+    // Choose how the hit looks and roll its damage as two separate steps.
     int action = actionChooseCombat("player attack", game->turn);
     int damage = attackDamage(game);
     char result[HUD_LINE_SIZE];
+    // The first bite encounter is used up. The goblin's health still controls the fight.
     goblin->alive = 0;
 
     damageHealth(&goblin->health, damage);
@@ -239,6 +260,7 @@ static int gameFightGoblin(GameState *game) {
     return 1;
 }
 
+// This swings at living bees on the player's tile and the eight tiles around it.
 static void gameAttack(GameState *game) {
     int index;
     int hit = 0;
@@ -271,6 +293,7 @@ static void gameAttack(GameState *game) {
     }
 }
 
+// This lists the open directions from the player's tile.
 static void showExits(const Player *player) {
     static const struct {
         int dx, dy;
@@ -294,6 +317,7 @@ static void showExits(const Player *player) {
     puts(".");
 }
 
+// This plays new encounter scenes, then draws the map and its legend.
 static void gameRender(const GameState *game, EncounterView before) {
     char grid[ROWS][COLS];
     const Player *player = &game->player;
@@ -303,6 +327,7 @@ static void gameRender(const GameState *game, EncounterView before) {
     char playerSymbol = player->symbol;
 
     if (player->health > 0) {
+        // Keep only the bee bits that were off before. Staying near the same bees is one encounter.
         if ((view.nearbyBees & ~before.nearbyBees) != 0) {
             const Npc *bee = &game->swarm[view.nearestBee];
             puts("Bee encounter! Enter t to talk or j to attack.");
@@ -316,6 +341,7 @@ static void gameRender(const GameState *game, EncounterView before) {
         }
     }
 
+    // Fill the map with walls and floor before putting anything on top.
     for (int row = 0; row < ROWS; row++) {
         for (int column = 0; column < COLS; column++) {
             grid[row][column] = isWall(column, row)
@@ -327,6 +353,7 @@ static void gameRender(const GameState *game, EncounterView before) {
         if (strcmp(object->relation, "action") == 0) stampObject(grid, object);
     }
 
+    // Draw the moving stars and bees before the important room objects.
     for (int i = 0; i < STAR_COUNT; i++)
         stampSprite(grid, &game->stars[i], player->x, player->y);
     for (int i = 0; i < NPC_COUNT; i++) {
@@ -336,10 +363,12 @@ static void gameRender(const GameState *game, EncounterView before) {
             goals[bee->goal]++;
         }
     }
+    // Draw the chest, torch and goblins over the stars and bees so they stay visible.
     for (int i = 0; i < game->objectCount; i++) {
         const Dictionary3D *object = &game->objects[i];
         if (strcmp(object->relation, "action") != 0) stampObject(grid, object);
     }
+    // Use a different player symbol while standing on the torch spot.
     if (torch != NULL && player->x == torch->x && player->y == torch->y)
         playerSymbol = '&';
     stampChar(grid, player->y, player->x, playerSymbol);
@@ -364,6 +393,7 @@ static void gameRender(const GameState *game, EncounterView before) {
                game->objects[view.goblin].health, GOBLIN_MAX_HEALTH);
 }
 
+// This shows the shortest route to an unused chest or torch.
 static void gameShowHint(const GameState *game) {
     const Player *player = &game->player;
     const Dictionary3D *nearest = NULL;
@@ -382,6 +412,7 @@ static void gameShowHint(const GameState *game) {
              strcmp(object->relation, "torch") != 0)) {
             continue;
         }
+        // Try every visible square of the object and keep the shortest reachable route.
         for (row = 0; row < object->height; row++) {
             for (column = 0; column < object->width; column++) {
                 int nextX;
@@ -424,18 +455,21 @@ static void gameShowHint(const GameState *game) {
     }
 }
 
+// These names give each kind of command one value to use in the game loop.
 typedef enum Command {
     NORTH, SOUTH, WEST, EAST,
     ATTACK, FIGHT, NPC_CHAT, GOBLIN_CHAT, CHAT, VIDEO,
     SAVE, LOAD, HISTORY, HINT, HELP, QUIT
 } Command;
 
+// This joins a short key and a full word to the same command.
 typedef struct CommandName {
     char key;
     const char *word;
     Command command;
 } CommandName;
 
+// These are the keys and names the player can use on the map.
 static const CommandName commands[] = {
     {'w', "north", NORTH},
     {'s', "south", SOUTH},
@@ -455,6 +489,7 @@ static const CommandName commands[] = {
     {'q', "quit", QUIT}
 };
 
+// This matches a whole command after making the letters lowercase.
 static int readCommand(const char *input, Command *command) {
     char lowered[COMMAND_LINE_SIZE];
     size_t index;
@@ -474,6 +509,7 @@ static int readCommand(const char *input, Command *command) {
     return 0;
 }
 
+// This prints the map controls and explains which commands use a turn.
 static void showHelp(void) {
     puts("Move: w north, a west, s south, d east. j attack bees.");
     puts("f fight or g talk to a goblin on your tile or one step away.");
@@ -482,6 +518,7 @@ static void showHelp(void) {
     puts("Enter one command per line. Only movement, attacks, and fights advance time.");
 }
 
+// This tries to save the game and shows whether it worked.
 static void saveProgress(const GameState *game) {
     if (saveGame(game)) {
         puts("Saved to save.txt.");
@@ -490,6 +527,7 @@ static void saveProgress(const GameState *game) {
     }
 }
 
+// This loads the world and keeps any commands already typed in this session.
 static int loadProgress(GameState *game, const char *command) {
     CommandHistory sessionHistory = game->history;
     int loaded = loadGame(game);
@@ -502,25 +540,32 @@ static int loadProgress(GameState *game, const char *command) {
     } else {
         puts("Load failed. save.txt is missing, unreadable, or invalid.");
     }
+    // Record the load command after deciding which history to keep.
     addHistory(&game->history, command);
     return loaded;
 }
 
+// These values tell us which chat prompt and reply rules to use.
 typedef enum ChatKind {
     GENERAL_CHAT, BEE_DIALOGUE, GOBLIN_DIALOGUE
 } ChatKind;
 
+// This value means we will choose a talking clip once we know who is speaking.
 enum { NPC_TALK_ACTION = -1 };
 
+// This groups what one bee or goblin keyword says and shows.
 typedef struct NpcWord {
     const char *keyword;
+    // Allow up to six other ways to type this keyword.
     const char *aliases[6];
     int action;
     int scenario;
+    // A missing line means we ask that character for a reply based on the game state.
     const char *beeReply;
     const char *goblinReply;
 } NpcWord;
 
+// This table tells us what to show when a bee or goblin hears a known word.
 static const NpcWord npcWords[] = {
     {"hello", {"talk", "talking", "hi", "hey"}, NPC_TALK_ACTION, SCEN_TALK, NULL, NULL},
     {"move", {"walk"}, ACTION_FLEE, SCEN_EXPLORE,
@@ -549,11 +594,13 @@ static const NpcWord npcWords[] = {
      "Bzz. Look out for goblin teeth.", "My bite is sharp. Let's talk."}
 };
 
+// This cleans the message and looks for a matching word or alias.
 static const NpcWord *findNpcWord(const char *line) {
     char word[COMMAND_LINE_SIZE];
     size_t length = strlen(line);
     size_t index;
 
+    // Remove punctuation at the end so a word like Luma! still works.
     while (length > 0 && (strchr(".!?", line[length - 1]) != NULL ||
                            isspace((unsigned char)line[length - 1]))) {
         length--;
@@ -564,6 +611,7 @@ static const NpcWord *findNpcWord(const char *line) {
     }
     word[length] = '\0';
 
+    // Compare the whole line so a word inside a longer sentence does not match.
     for (index = 0; index < sizeof npcWords / sizeof npcWords[0]; index++) {
         const NpcWord *topic = &npcWords[index];
         if (strcmp(word, topic->keyword) == 0) return topic;
@@ -575,6 +623,7 @@ static const NpcWord *findNpcWord(const char *line) {
     return NULL;
 }
 
+// This tells the player which words the bee and goblin chats understand.
 static void showNpcWords(void) {
     panelLine("Words: move attack charm spell talk");
     panelLine("negotiate  |  Magic word: luma");
@@ -582,6 +631,7 @@ static void showNpcWords(void) {
     panelLine("Chat plays scenes. /quit for map actions.");
 }
 
+// This asks the chosen bee or goblin for a greeting or a reply.
 static const char *npcChatReply(const GameState *game, ChatKind kind, int index,
                                 const char *line) {
     if (kind == BEE_DIALOGUE) {
@@ -591,6 +641,7 @@ static const char *npcChatReply(const GameState *game, ChatKind kind, int index,
     return goblinReply(&game->objects[index], line, game->player.torch);
 }
 
+// This opens the right chat panel and shows its available commands.
 static void describeChat(const GameState *game, ChatKind kind, int index,
                          const char *greeting) {
     if (kind == BEE_DIALOGUE) {
@@ -614,6 +665,7 @@ static void describeChat(const GameState *game, ChatKind kind, int index,
     panelBot();
 }
 
+// This replies to a known NPC word and plays the two scenes from its table entry.
 static void replyToNpc(GameState *game, ChatKind kind, int index,
                        const char *speaker, const char *line) {
     const NpcWord *topic = findNpcWord(line);
@@ -623,6 +675,7 @@ static void replyToNpc(GameState *game, ChatKind kind, int index,
         return;
     }
 
+    // Use the fixed reply if there is one. Otherwise let the character answer.
     int action = topic->action;
     const char *reply = kind == BEE_DIALOGUE ? topic->beeReply : topic->goblinReply;
     if (reply == NULL)
@@ -630,6 +683,7 @@ static void replyToNpc(GameState *game, ChatKind kind, int index,
     if (action == NPC_TALK_ACTION)
         action = kind == BEE_DIALOGUE ? ACTION_BEE_TALK : ACTION_GOBLIN_TALK;
 
+    // Keep the typed message for replay and use the main keyword to set up the scene.
     chatLogLine(&game->chat, "you", line);
     printf("%s: \"%s\"\n", speaker, reply);
     chatLogLine(&game->chat, speaker, reply);
@@ -637,6 +691,7 @@ static void replyToNpc(GameState *game, ChatKind kind, int index,
     scenarioVideoShowById(&game->scenario, topic->scenario, topic->keyword, game->turn);
 }
 
+// This lets the general bot answer a sentence and show a matching picture.
 static void replyToChat(GameState *game, const char *speaker, const char *line) {
     int action = actionForSentence(line, game->turn);
     chatLogLine(&game->chat, "you", line);
@@ -648,12 +703,14 @@ static void replyToChat(GameState *game, const char *speaker, const char *line) 
     scenarioVideoShow(&game->scenario, line, game->turn);
 }
 
+// This keeps reading chat messages and slash commands until we leave the chat.
 static void runChat(GameState *game, ChatKind kind, int index) {
     char line[COMMAND_LINE_SIZE];
     const char *speaker = kind == BEE_DIALOGUE ? "bee" : kind == GOBLIN_DIALOGUE ? "goblin" : "bot";
     const char *prompt = kind == BEE_DIALOGUE ? "npc> " : kind == GOBLIN_DIALOGUE ? "goblin> " : "chat> ";
     const char *greeting = kind == GENERAL_CHAT ? NULL : npcChatReply(game, kind, index, NULL);
 
+    // Show and save a greeting when we start talking to an actual character.
     describeChat(game, kind, index, greeting);
     if (greeting != NULL) {
         int action = kind == BEE_DIALOGUE ? ACTION_BEE_TALK : ACTION_GOBLIN_TALK;
@@ -679,6 +736,7 @@ static void runChat(GameState *game, ChatKind kind, int index) {
         if (line[0] == '\0') {
             continue;
         }
+        // Treat lines without a slash as messages to the character or general bot.
         if (line[0] != '/') {
             if (kind == GENERAL_CHAT)
                 replyToChat(game, speaker, line);
@@ -695,6 +753,7 @@ static void runChat(GameState *game, ChatKind kind, int index) {
         if (action == HISTORY) {
             printHistory(&game->history);
         }
+        // A successful load takes us back to the map so we use the new world.
         if (action == LOAD) {
             EncounterView before = gameEncounterView(game);
             if (loadProgress(game, line)) {
@@ -732,10 +791,12 @@ static void runChat(GameState *game, ChatKind kind, int index) {
     }
 }
 
+// This moves the player one tile and tells us if a wall stopped the move.
 static int move(GameState *game, Command action) {
     Player *player = &game->player;
     int x = player->x;
     int y = player->y;
+    // East and west change the column. South and north change the row.
     int dx = (action == EAST) - (action == WEST);
     int dy = (action == SOUTH) - (action == NORTH);
 
@@ -747,6 +808,7 @@ static int move(GameState *game, Command action) {
     return 1;
 }
 
+// This starts the game and keeps reading commands while the player is alive.
 int main(void) {
     GameState game;
     char line[COMMAND_LINE_SIZE];
@@ -756,6 +818,7 @@ int main(void) {
     showHelp();
     gameRender(&game, (EncounterView){.nearestBee = -1, .goblin = -1});
 
+    // Read one command each time. The world only moves when a case sets advance.
     while (game.player.health > 0) {
         Command action;
         InputResult result;
@@ -781,6 +844,7 @@ int main(void) {
             puts("Enter ? for help.");
             continue;
         }
+        // Remember who is nearby before a command can change the world.
         EncounterView before = gameEncounterView(&game);
         if (action == HISTORY) {
             printHistory(&game.history);
@@ -848,6 +912,7 @@ int main(void) {
             break;
         }
 
+        // Update the world and draw the new map after a command uses a turn.
         if (advance) {
             gameAdvance(&game);
             gameRender(&game, before);
