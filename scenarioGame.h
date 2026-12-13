@@ -37,7 +37,7 @@ const Scenario3D *scenarioDictionary(int *count);
 // Find a scene by number, or return NULL if the number is out of range.
 const Scenario3D *scenarioById(int id);
 
-// Find the first scene with a matching word, or pick one using the seed.
+// Find a matching scene, or return NULL if no word matches.
 const Scenario3D *scenarioForSentence(const char *sentence, unsigned seed);
 
 // Draw one picture from the seed and frame number.
@@ -56,7 +56,7 @@ void scenarioMorph(const char prev[SCEN_ROWS][SCEN_COLS],
                    const char next[SCEN_ROWS][SCEN_COLS], int step, int steps,
                    char out[SCEN_ROWS][SCEN_COLS]);
 
-// Choose and show a scene for the message and turn.
+// Show a matching scene and leave the last picture alone if no words match.
 void scenarioVideoShow(ScenarioMemory *memory, const char *sentence, unsigned turn);
 
 // Show the scene chosen by an NPC for this topic and turn.

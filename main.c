@@ -77,11 +77,11 @@ static void showHud(const GameState *game) {
     }
 }
 
-// This shows the player's details and asks what they want to do next.
+// This shows the player's details on the map and just the name during chat.
 static void showPrompt(const GameState *game, const char *prompt) {
     putchar('\n');
-    showHud(game);
-    fputs(prompt, stdout);
+    if (prompt == NULL) showHud(game);
+    fputs(prompt == NULL ? "> " : prompt, stdout);
     // Show the prompt before we wait for the player to type.
     fflush(stdout);
 }
@@ -537,6 +537,7 @@ static Command readCommand(const char *input) {
     char word[COMMAND_LINE_SIZE];  // What the player typed in lowercase
     if (!copyLowercase(word, input, strlen(input))) return UNKNOWN_COMMAND;
 
+    if (!strcmp(word, "talk bee") || !strcmp(word, "talk bees")) return NPC_CHAT;
     for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {
         if ((word[0] == commands[i].key && word[1] == '\0') ||
             strcmp(word, commands[i].word) == 0)
@@ -550,7 +551,8 @@ static void showHelp(void) {
     puts("Move: w north, a west, s south, d east. j attack bees.");
     puts("Bees hear you within four tiles. Attacks reach your tile and all eight neighbours.");
     puts("Use f to fight or g to talk to a goblin on this tile or one step away.");
-    puts("m shortest route to a chest or torch. t talk to a bee. c general chat.");
+    puts("m shortest route to a chest or torch. t talk to a nearby bee.");
+    puts("c chat anywhere. Type goblin or bees, then try charm, spell or negotiate.");
     puts("k lists NPC words and aliases. In chat, use /words.");
     puts("v replay chat. o save. l load. h last 10 commands. ? help. q quit.");
     puts("Enter one command per line. Moves, bee swings and fights in reach use a turn.");
@@ -566,56 +568,9 @@ static void saveProgress(const GameState *game) {
     }
 }
 
-// The player can chat with the bot, a bee or a goblin.
-typedef enum ChatKind {
-    GENERAL_CHAT, BEE_DIALOGUE, GOBLIN_DIALOGUE
-} ChatKind;
-
-// This tells us to use the bee's or goblin's own talking animation.
-enum { NPC_TALK_ACTION = -1 };
-
-// This structure stores a word, other ways to say it and how each character answers.
-typedef struct NpcWord {
-    const char *keyword;  // The main word in the list
-    const char *aliases[6];  // Up to six other words or phrases
-    int action;  // Which action to show
-    int scenario;  // Which scene to play next
-    const char *beeReply;  // What the bee can say
-    const char *goblinReply;  // What the goblin can say
-} NpcWord;
-
-// If a reply is NULL, we let the bee or goblin choose its answer.
-static const NpcWord npcWords[] = {
-    {"hello", {"talk", "talking", "hi", "hey"}, NPC_TALK_ACTION, SCEN_TALK, NULL, NULL},
-    {"move", {"walk"}, ACTION_FLEE, SCEN_EXPLORE,
-     "Bzz. Take the open path around our hive.", "Follow the open path by my corner."},
-    {"attack", {"fight"}, ACTION_SLASH, SCEN_BATTLE,
-     "Bzz! Put the blade down, please.", NULL},
-    {"charm", {"charms"}, ACTION_CHARM, SCEN_TALK,
-     "Bzz. Your charm makes me smile.", "A kind charm? I can listen."},
-    {"spell", {"spells", "magic", "luma", "spark", "cast", "cast luma"}, ACTION_SPELL, SCEN_MYSTERY,
-     "Bzz! Luma looks like a firefly.", "Luma. A soft light for the cave."},
-    {"negotiate", {"truce", "peace"}, NPC_TALK_ACTION, SCEN_TALK,
-     "Bzz. Leave our hive in peace, please.", "Fine. Words before teeth."},
-    {"torch", {"fire"}, ACTION_TORCH, SCEN_DANGER, NULL, NULL},
-    {"chest", {"heal"}, ACTION_HEAL, SCEN_HEAL, "Bzz. The chest can heal you.", NULL},
-    {"guard", {"block"}, ACTION_GUARD, SCEN_TALK,
-     "Bzz. We guard our hive.", "I'll guard this corner."},
-    {"flee", {"run"}, ACTION_FLEE, SCEN_ESCAPE,
-     "Bzz! Give the swarm some room.", "Go on. Take the open path."},
-    {"slash", {NULL}, ACTION_SLASH, SCEN_BATTLE,
-     "Bzz! Watch that swing.", "Careful where you swing."},
-    {"stab", {"thrust"}, ACTION_STAB, SCEN_BATTLE,
-     "Bzz! Point that away from the hive.", "Keep that point away from me."},
-    {"sting", {"bee", "bees", "swarm"}, ACTION_STING, SCEN_DANGER,
-     "Bzz. We sting when we're crowded.", "Give the bees room."},
-    {"bite", {"goblin"}, ACTION_BITE, SCEN_DANGER,
-     "Bzz. Look out for goblin teeth.", "My bite is sharp. Let's talk."}
-};
-
 // This links the words in alphabetical order without moving them in the dictionary.
 typedef struct TopicLink {
-    const NpcWord *topic;    // The word and other ways to say it
+    const ChatWord *topic;    // The word and other ways to say it
     struct TopicLink *next;  // The next word, or NULL at the end of the list
 } TopicLink;
 
@@ -633,16 +588,18 @@ static void insertTopic(TopicLink **place, TopicLink *entry) {
 
 // This prints the words in alphabetical order with the other phrases we can use.
 static void showWordIndex(void) {
-    TopicLink links[sizeof npcWords / sizeof npcWords[0]];  // One link for each word in the list
-    TopicLink *first = NULL;                              // The list starts empty
-    for (size_t i = 0; i < sizeof links / sizeof links[0]; i++) {
-        links[i].topic = &npcWords[i];
+    size_t count;  // How many words are in the dictionary
+    const ChatWord *words = chatDictionary(&count);  // The words used in chat
+    TopicLink links[CHAT_WORD_LIMIT];  // One link for each word in the list
+    TopicLink *first = NULL;           // The list starts empty
+    for (size_t i = 0; i < count; i++) {
+        links[i].topic = &words[i];
         insertTopic(&first, &links[i]);
     }
 
-    puts("NPC words and aliases. Type one in bee or goblin chat.");
+    puts("Chat words. In c, try goblin or bees, then one of these words.");
     for (const TopicLink *p = first; p != NULL; p = p->next) {
-        const NpcWord *topic = p->topic;  // The word we are printing
+        const ChatWord *topic = p->topic;  // The word we are printing
         printf("  %-10s", topic->keyword);
         for (size_t i = 0; i < sizeof topic->aliases / sizeof topic->aliases[0]; i++) {
             if (topic->aliases[i] == NULL) break;
@@ -698,109 +655,84 @@ static Command processCommand(GameState *game, const char *line, int inChat) {
     return COMMAND_HANDLED;
 }
 
-// This looks for the word or phrase the player used when talking to a bee or goblin.
-static const NpcWord *findNpcWord(const char *line) {
-    char word[COMMAND_LINE_SIZE];  // The words in lowercase
-    size_t length = strlen(line);  // How much of the line to check
-
-    // Ignore spaces and punctuation at the end, so "Hello!" also matches "hello".
-    while (length > 0 && (strchr(".!?", line[length - 1]) != NULL ||
-                           isspace((unsigned char)line[length - 1]))) {
-        length--;
+// This tells the player which words work and how to leave the chat.
+static void showNpcWords(int freeChat) {
+    if (freeChat) {
+        panelLine("Type goblin or bees to pick a speaker.");
+        panelLine("You can also say: charm goblin");
     }
-    if (!copyLowercase(word, line, length)) return NULL;
-
-    for (size_t index = 0; index < sizeof npcWords / sizeof npcWords[0]; index++) {
-        const NpcWord *topic = &npcWords[index];  // The word and phrases we are checking
-        if (strcmp(word, topic->keyword) == 0) return topic;
-        // All six spaces can be used, so we check the size as well as looking for NULL.
-        for (size_t alias = 0; alias < sizeof topic->aliases / sizeof topic->aliases[0] &&
-                               topic->aliases[alias] != NULL; alias++) {
-            if (strcmp(word, topic->aliases[alias]) == 0) return topic;
-        }
-    }
-    return NULL;
+    panelLine("talk   move   attack   charm   spell");
+    panelLine("Say luma to cast a light spell.");
+    panelLine("Try negotiate, then yes or no.");
+    panelLine("/words  /scene  /video  /help  /quit");
+    panelLine("Chat leaves your map and health alone.");
 }
 
-// This shows some words the player can try with a bee or goblin.
-static void showNpcWords(void) {
-    panelLine("Words: move attack charm spell talk");
-    panelLine("negotiate  |  Magic word: luma");
-    panelLine("Also: torch, chest, guard, flee.");
-    panelLine("Try slash, stab, sting or bite.");
-    panelLine("Chat plays scenes. /quit for map actions.");
+// This gets the name we show and save with each reply.
+static const char *speakerName(ChatKind kind) {
+    if (kind == BEE_DIALOGUE) return "bee";
+    if (kind == GOBLIN_DIALOGUE) return "goblin";
+    return "bot";
 }
 
-// This gets a greeting or an answer from the bee or goblin we are talking to.
-static const char *npcChatReply(const GameState *game, ChatKind kind, int index,
-                                const char *line) {
-    if (kind == BEE_DIALOGUE) {
-        const Npc *bee = &game->swarm[index];  // The bee we are talking to
-        return line == NULL ? npcTalk(bee, game->turn) : npcReply(bee, line, game->turn);
-    }
-    return goblinReply(&game->objects[index], line, game->player.torch);
+// This lets a nearby character react to the torch or its own health.
+static const char *nearbyReply(const GameState *game, ChatKind kind, int index,
+                               const char *keyword) {
+    if (kind == BEE_DIALOGUE)
+        return npcReply(&game->swarm[index], keyword, game->turn);
+    return goblinReply(&game->objects[index], keyword, game->player.torch);
 }
 
-// This shows who the player is talking to and which commands work in chat.
-static void describeChat(const GameState *game, ChatKind kind, int index,
-                         const char *greeting) {
-    if (kind == BEE_DIALOGUE) {
-        const Npc *bee = &game->swarm[index];  // We show this bee's mood and plan
-        panelTop("NPC ENCOUNTER");
-        printf("A %s bee is nearby and plans to %s.\n",
-               npcMoodName(bee->mood), npcGoalName(bee->goal));
-        printf("bee: \"%s\"\n", greeting);
-    } else if (kind == GOBLIN_DIALOGUE) {
-        panelTop("GOBLIN CHAT");
-        printf("The goblin has %d/%d health.\n", game->objects[index].health, GOBLIN_MAX_HEALTH);
-        printf("goblin: \"%s\"\n", greeting);
-    } else {
-        panelTop("GENERAL CHAT");
-        chatShowRecent(&game->chat);
-        panelLine("Try torch, bees, goblin or animate.");
-    }
-    if (kind != GENERAL_CHAT)
-        showNpcWords();
-    panelLine("/help  /history  /save  /load  /video");
-    panelLine("/quit returns to exploration.");
+// This starts a chat on the map or lets us pick a character from anywhere.
+static void openConversation(GameState *game, ChatKind kind, int index) {
+    panelTop(kind == GENERAL_CHAT ? "CHAT" : kind == BEE_DIALOGUE ? "BEE CHAT" : "GOBLIN CHAT");
+    showNpcWords(kind == GENERAL_CHAT);
     panelBot();
+    if (kind != GENERAL_CHAT) {
+        const char *name = speakerName(kind);  // The character in reach
+        const char *greeting = nearbyReply(game, kind, index, NULL);  // The opening line
+        int action = kind == BEE_DIALOGUE ? ACTION_BEE_TALK : ACTION_GOBLIN_TALK;  // Who talks
+        chatLogLine(&game->chat, name, greeting);
+        actionChatReplay(action, name, greeting);
+    }
 }
 
-// This saves what the player and the character said and plays the matching scene.
-static void replyToNpc(GameState *game, ChatKind kind, int index,
-                       const char *speaker, const char *line) {
-    const NpcWord *topic = findNpcWord(line);  // The word or phrase we found
-    if (topic == NULL) {
-        printf("%s: \"Try one of these magic words.\"\n", speaker);
-        showNpcWords();
-        return;
+// This answers one message and only records it if the character understood it.
+static const ChatWord *replyToChat(GameState *game, Conversation *chat, int index,
+                                   const char *line) {
+    ChatKind target;  // The name in the message, if there is one
+    const ChatWord *word = chatFindWord(line, &target);  // One action from the guide
+    if (word == NULL) {
+        puts("Try one word: talk, move, attack, charm, spell or negotiate.");
+        return NULL;
     }
 
-    int action = topic->action;  // Which animation to play
-    // Use the reply in the list if there is one.
-    const char *reply = kind == BEE_DIALOGUE ? topic->beeReply : topic->goblinReply;
-    if (reply == NULL)
-        reply = npcChatReply(game, kind, index, topic->keyword);
-    if (action == NPC_TALK_ACTION)
-        action = kind == BEE_DIALOGUE ? ACTION_BEE_TALK : ACTION_GOBLIN_TALK;
+    // Check the new conversation first so a bad answer cannot cancel a deal.
+    Conversation next = *chat;  // Apply the change after we have a reply
+    if (target != GENERAL_CHAT && target != chat->speaker) {
+        if (index >= 0) {
+            printf("You are talking to the %s. Use /quit then c to switch.\n",
+                   speakerName(chat->speaker));
+            return NULL;
+        }
+        next = (Conversation){.speaker = target};
+    }
 
+    const char *reply = chatAnswer(&next, word);  // The answer and the next mood
+    if (reply == NULL) {
+        puts("Say negotiate to a bee or goblin before answering yes or no.");
+        return NULL;
+    }
+    if (index >= 0 && (word->action == ACTION_TORCH ||
+        (next.speaker == GOBLIN_DIALOGUE && word->action == ACTION_ATTACK))) {
+        reply = nearbyReply(game, next.speaker, index, word->keyword);
+    }
+    *chat = next;
+    const char *name = speakerName(chat->speaker);  // The character who answered
     chatLogLine(&game->chat, "you", line);
-    printf("%s: \"%s\"\n", speaker, reply);
-    chatLogLine(&game->chat, speaker, reply);
-    playScene(game, action, speaker, reply, kind == GOBLIN_DIALOGUE ? 'g' : '\0');
-    scenarioVideoShowById(&game->scenario, topic->scenario, topic->keyword, game->turn);
-}
-
-// This gets the bot's answer, saves both messages and shows the pictures.
-static void replyToChat(GameState *game, const char *speaker, const char *line) {
-    int action = actionForSentence(line, game->turn);  // A matching action, or -1 if there is none
-    chatLogLine(&game->chat, "you", line);
-    const char *reply = chatBot(line);  // The bot's answer for the replay
-    chatBotShow(line);
-    chatLogLine(&game->chat, speaker, reply);
-    if (action >= 0)
-        actionShow(action, game->turn);
-    scenarioVideoShow(&game->scenario, line, game->turn);
+    chatLogLine(&game->chat, name, reply);
+    actionChatReplay(chatAction(word, chat->speaker), name, reply);
+    return word;
 }
 
 // This keeps asking for input until we get a usable line or the input ends.
@@ -820,34 +752,31 @@ static int nextLine(GameState *game, const char *prompt, char line[COMMAND_LINE_
     }
 }
 
-// This lets the player send messages or use commands while they are in chat.
+// This lets the player keep talking to the same character using one word at a time.
 static void runChat(GameState *game, ChatKind kind, int index) {
-    char line[COMMAND_LINE_SIZE];  // What the player just typed
+    char line[COMMAND_LINE_SIZE];         // One message or command
+    Conversation chat = {.speaker = kind};  // The character and any offer it made
+    const ChatWord *last = NULL;          // The last word that played an animation
 
-    // We save the speaker's name with their message for the replay.
-    const char *speaker = kind == BEE_DIALOGUE ? "bee" : kind == GOBLIN_DIALOGUE ? "goblin" : "bot";
-    // This shows the player which chat they are using.
-    const char *prompt = kind == BEE_DIALOGUE ? "npc> " :
-                         kind == GOBLIN_DIALOGUE ? "goblin> " : "chat> ";
+    openConversation(game, kind, index);
+    for (;;) {
+        const char *prompt = chat.speaker == BEE_DIALOGUE ? "bee> " :
+                             chat.speaker == GOBLIN_DIALOGUE ? "goblin> " : "chat> ";
+        if (!nextLine(game, prompt, line)) return;
 
-    // The bee or goblin greets the player first. General chat skips this part.
-    const char *greeting = kind == GENERAL_CHAT ? NULL : npcChatReply(game, kind, index, NULL);
-
-    describeChat(game, kind, index, greeting);
-    if (greeting != NULL) {
-        // Choose the talking animation for this character.
-        int action = kind == BEE_DIALOGUE ? ACTION_BEE_TALK : ACTION_GOBLIN_TALK;
-        chatLogLine(&game->chat, speaker, greeting);
-        playScene(game, action, speaker, greeting, '\0');
-    }
-
-    while (nextLine(game, prompt, line)) {
-        // A slash at the start means the player is giving a command.
+        // Only show the larger picture when the player asks for it.
+        if (strcmp(line, "/scene") == 0 || strcmp(line, "animate") == 0 ||
+            strcmp(line, "action") == 0) {
+            if (last == NULL) {
+                puts("Try a chat word first, then /scene.");
+            } else {
+                scenarioVideoShowById(&game->scenario, last->scenario, last->keyword, 0);
+            }
+            continue;
+        }
         if (line[0] != '/') {
-            if (kind == GENERAL_CHAT)
-                replyToChat(game, speaker, line);
-            else
-                replyToNpc(game, kind, index, speaker, line);
+            const ChatWord *word = replyToChat(game, &chat, index, line);  // A valid choice
+            if (word != NULL) last = word;
             continue;
         }
 
@@ -859,14 +788,14 @@ static void runChat(GameState *game, ChatKind kind, int index) {
         case COMMAND_HANDLED:
             break;
         case HELP:
-            if (kind == GENERAL_CHAT)
-                puts("Type a message. /history recalls commands, /video replays chat.");
-            else {
-                showNpcWords();
-                puts("/history recalls commands. /video replays chat.");
-            }
-            puts("/words lists every NPC topic and alias.");
-            puts("/save and /load use save.txt. /quit returns to exploration.");
+            panelTop("CHAT HELP");
+            showNpcWords(kind == GENERAL_CHAT);
+            panelLine("/scene shows a larger picture.");
+            panelLine("/video replays the last few messages.");
+            panelLine("/history shows the last ten commands.");
+            panelLine("/save and /load use save.txt.");
+            panelLine("/quit returns to the map.");
+            panelBot();
             break;
         default:
             puts("Enter /help for chat commands.");
@@ -945,7 +874,7 @@ int main(void) {
     gameRender(&game, (EncounterView){.nearestBee = -1, .goblin = -1});
 
     while (game.player.health > 0 && !feof(stdin) && !ferror(stdin)) {
-        if (!nextLine(&game, "> ", line)) break;
+        if (!nextLine(&game, NULL, line)) break;
 
         Command action = processCommand(&game, line, 0);  // Check the commands that also work in chat
         if (action == QUIT) break;

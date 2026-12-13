@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include "canvasCode.h"
 
+#define CHAT_WORD_LIMIT 24     // Space for each word in the alphabetical guide
 #define CHAT_RECENT_MAX 6      // How many messages we keep for replay
 #define CHAT_WHO_CAPACITY 8    // Room for a name and its ending zero
 #define CHAT_TEXT_CAPACITY 72  // Room for a message and its ending zero
@@ -41,17 +42,43 @@ void spritePhysics(Sprite *s);
 // Draw the star in more detail when the player is close.
 void stampSprite(char grid[ROWS][COLS], const Sprite *s, int px, int py);
 
-// Find an answer for the sentence or suggest a word to try.
-const char *chatBot(const char *sentence);
+// This tells us who is answering the player.
+typedef enum ChatKind {
+    GENERAL_CHAT, BEE_DIALOGUE, GOBLIN_DIALOGUE
+} ChatKind;
 
-// Find the best topic for the sentence, or return -1 if none match.
-int chatBotTopic(const char *sentence);
+// This keeps each chat word with its picture and the replies it can give.
+typedef struct ChatWord {
+    const char *keyword;     // The main word shown in the guide
+    const char *aliases[8];  // Other words that mean the same thing
+    int action;              // Which three pictures to play
+    int scenario;            // Which background to show with /scene
+    const char *bot;         // A tip when no character has been chosen
+    const char *bee;         // What the bee says
+    const char *goblin;      // What the goblin says
+} ChatWord;
+
+// This remembers the conversation until the player leaves or changes characters.
+typedef struct Conversation {
+    ChatKind speaker;  // The bot, a bee or a goblin
+    int offered;       // 1 means the character is waiting for yes or no
+    int friendly;      // 1 after a charm or an agreed truce
+} Conversation;
+
+// Get the words and the number of entries in the guide.
+const ChatWord *chatDictionary(size_t *count);
+
+// Find one action and an optional character in the player's message.
+const ChatWord *chatFindWord(const char *line, ChatKind *target);
+
+// Get the matching picture for the speaker and word.
+int chatAction(const ChatWord *word, ChatKind speaker);
+
+// Give the character's reply and remember any offer made in this chat.
+const char *chatAnswer(Conversation *chat, const ChatWord *word);
 
 // Print a shaded picture made from the player's words.
 void dreamPicture(const char *sentence);
-
-// Show the reply, word scores and pictures for a sentence.
-void chatBotShow(const char *sentence);
 
 // Make a picture with five rows and eleven columns from a sentence.
 void wordBitmap(const char *sentence, char rows[5][12]);
@@ -72,7 +99,7 @@ void chatLogLine(ChatState *chat, const char *who, const char *text);
 // Print the recent chat from the oldest line to the newest.
 void chatShowRecent(const ChatState *chat);
 
-// Show three pictures for each line in the chat.
+// Replay the saved replies with their original actions.
 void chatVideoShow(const ChatState *chat);
 
 // Fit the title in the middle of the top border.

@@ -5,33 +5,36 @@
 #include "dreamSprite.h"
 #include "gen.h"
 
-// If two scenes match a message, use the one that comes first in this list.
+// Keep the scenes in number order so each ID finds the right picture.
 static const Scenario3D scenarios[SCEN_COUNT] = {
     {SCEN_BATTLE, "battle",
-     {"fight", "attack", "sword", "hit", "attacks", "fighting", "slash", "stab"},
-     "steel answers first.", 14, 3},
+     {"fight", "attack", "sword", "hit", "attacks", "fighting", "slash", "stab",
+      "attacking", "thrust"},
+     "You prepare to fight.", 14, 3},
     {SCEN_HEAL, "healing",
      {"heal", "chest", "potion", "rest", "healing", "health", "heals"},
-     "the light pours back in.", 8, 1},
+     "You rest to recover your health.", 8, 1},
     {SCEN_TALK, "conversation",
-     {"hello", "hi", "talk", "chat", "talking", "hey"},
-     "words become weather.", 10, 2},
+     {"hello", "hi", "talk", "chat", "talking", "hey", "charm", "charms",
+      "negotiate", "peace", "truce"},
+     "You start a conversation.", 10, 2},
     {SCEN_ESCAPE, "escape",
      {"run", "flee", "escape", "go", "running", "fleeing"},
-     "the exit learns your name.", 9, 5},
+     "You look for a way out.", 9, 5},
     {SCEN_DANGER, "danger",
      {"bee", "sting", "goblin", "bite", "bees", "goblins", "stings", "bites",
       "swarm", "torch", "fire"},
-     "small wings, sharp math.", 12, 4},
+     "You check for danger nearby.", 12, 4},
     {SCEN_MYSTERY, "mystery",
-     {"dream", "magic", "secret", "why", "spell", "luma"},
-     "the map dreams back.", 11, 2},
+     {"dream", "magic", "secret", "why", "spell", "spells", "luma", "spark", "cast"},
+     "A spell lights up the cave.", 11, 2},
     {SCEN_EXPLORE, "explore",
-     {"map", "walk", "north", "look", "east", "west", "south", "walking"},
-     "every step redraws the world.", 10, 2},
+     {"map", "walk", "north", "look", "east", "west", "south", "walking",
+      "move", "moving", "moves"},
+     "You explore the path ahead.", 10, 2},
     {SCEN_VICTORY, "victory",
      {"win", "gold", "treasure", "done", "victory"},
-     "the chest opens like a sunrise.", 13, 1}
+     "You find the treasure.", 13, 1}
 };
 
 // Start with a blank space and use darker marks as the shade goes up.
@@ -60,19 +63,27 @@ const Scenario3D *scenarioById(int id) {
     return &scenarios[id];
 }
 
-// This finds the first scene with a word that matches the message.
-// If none match, use the seed so the same message and turn give the same scene.
+// This finds a scene by matching whole words in the player's message.
 const Scenario3D *scenarioForSentence(const char *sentence, unsigned seed) {
+    (void)seed;  // The seed only affects how the picture looks
+    if (sentence == NULL) return NULL;
+
+    // In "move towards the bee", use the action even though "bee" also matches.
+    const Scenario3D *danger = NULL;  // Use this scene if no other word matches
     for (int id = 0; id < SCEN_COUNT; id++) {
         const Scenario3D *scene = &scenarios[id];    // The scene to check
         const size_t limit = sizeof scene->keys / sizeof scene->keys[0];  // Keyword slots
         for (size_t key = 0; key < limit && scene->keys[key] != NULL; key++) {
             if (hasWord(sentence, scene->keys[key])) {
+                if (id == SCEN_DANGER) {
+                    danger = scene;
+                    break;
+                }
                 return scene;
             }
         }
     }
-    return &scenarios[seed % SCEN_COUNT];
+    return danger;
 }
 
 // This finds how dark a mark is and treats unknown marks as blank spaces.
@@ -212,8 +223,6 @@ static void renderScenarioVideo(ScenarioMemory *memory, const Scenario3D *sc, un
     snprintf(title, sizeof title, "scenario: %s", sc->name);
     panelLine(title);
     panelLine(sc->voice);
-    snprintf(title, sizeof title, "seed %u, critic picks best of %d", seed, SCENE_TRIALS);
-    panelLine(title);
     panelBot();
 
     for (int index = 0; index < SCENE_FRAMES; index++) {
@@ -237,11 +246,13 @@ static void renderScenarioVideo(ScenarioMemory *memory, const Scenario3D *sc, un
     memory->available = 1;
 }
 
-// This turns a chat message into a scene and shows it to the player.
+// This shows a preview only when the message matches a scene.
 void scenarioVideoShow(ScenarioMemory *memory, const char *sentence, unsigned turn) {
     if (memory == NULL || sentence == NULL) return;
-    unsigned seed = hashWord(sentence) + turn * 17u;   // The message and turn set the seed
-    renderScenarioVideo(memory, scenarioForSentence(sentence, seed), seed);
+    unsigned seed = hashWord(sentence) + turn * 17u;  // How to draw the picture
+    const Scenario3D *scene = scenarioForSentence(sentence, seed);  // Which scene to show
+    if (scene == NULL) return;
+    renderScenarioVideo(memory, scene, seed);
 }
 
 // This shows the scene an NPC chose and uses the topic and turn to draw it.

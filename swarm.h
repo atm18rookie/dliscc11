@@ -52,10 +52,10 @@ const char *npcGoalName(int goal);
 // Return the name of the mood, or lazy if the mood is unknown.
 const char *npcMoodName(int mood);
 
-// Choose what the bee says this turn based on its goal and health.
+// Choose a greeting from the bee's health and goal.
 const char *npcTalk(const Npc *bee, unsigned turn);
 
-// Choose the bee's reply to the player's message for this turn.
+// Answer a message about fire or use the bee's usual greeting.
 const char *npcReply(const Npc *bee, const char *sentence, unsigned turn);
 
 #endif

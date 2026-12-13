@@ -1,9 +1,12 @@
+#include <ctype.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "dreamSprite.h"
 #include "gen.h"
+#include "actionAnimation.h"
+#include "scenarioGame.h"
 
 // This uses the seed and the spot in the picture to get a number for one pixel.
 // The unsigned number can wrap around, so nearby spots can get different marks.
@@ -134,87 +137,185 @@ void stampSprite(char grid[ROWS][COLS], const Sprite *s, int px, int py) {
     }
 }
 
-// This structure keeps the words and replies for one topic together.
-typedef struct Topic {
-    const char *name;        // The topic name shown in the list
-    const char *keys[4];     // Words to find, with NULL in any spare spaces
-    const char *replies[3];  // Three answers the bot can give
-} Topic;
-
-// The first topic in this list wins if two topics get the same score.
-static const Topic topics[] = {
-    { "torch", { "torch", "fire", "light" },
-      { "the torch makes nearby bees flee.",
-        "the torch halves goblin damage.",
-        "look for t on the map to find the torch." } },
-    { "bees", { "bee", "bees", "swarm", "buzz" },
-      { "the bees choose a plan each turn.",
-        "wounded bees may try to flee.",
-        "each nearby bee can sting for 5." } },
-    { "chest", { "chest", "heal", "health" },
-      { "step onto the chest to heal.",
-        "health low? find the double-hash chest.",
-        "the chest restores up to 20 health once." } },
-    { "goblins", { "goblin", "goblins", "bite", "green" },
-      { "goblins bite for 10, or 5 if you carry the torch.",
-        "stand beside a goblin to talk or fight.",
-        "goblin bites are weaker in torchlight." } },
-    { "greeting", { "hello", "hi", "hey" },
-      { "hello, walker of bitmaps.",
-        "oh. hello. mind the swarm.",
-        "hello! ask me about the torch." } },
-    { "help", { "help", "scared", "die" },
-      { "type /quit to return to the map.",
-        "type m on the map to find a chest or torch.",
-        "a chest or a falling star can restore health." } }
+// The first entry also greets the player when they type just a character's name.
+static const ChatWord chatWords[] = {
+    {"talk", {"talking", "hello", "hi", "hey", "chat"}, ACTION_BEE_TALK, SCEN_TALK,
+     "Hello! Type goblin or bees to choose who answers.",
+     "Hello! I look after the hive.", "Hello. I guard this path."},
+    {"move", {"walk", "go", "walking", "moves", "moving"}, ACTION_MOVE, SCEN_EXPLORE,
+     "Use w, a, s or d on the map to move.",
+     "I'll fly over here. Watch my wings!", "I'll step aside. Mind the rocks."},
+    {"attack", {"fight", "hit", "attacks", "fighting", "sword", "attacking"}, ACTION_ATTACK, SCEN_BATTLE,
+     "On the map, j attacks bees and f fights a goblin.",
+     "Watch out! I can sting.", "Careful! I bite back."},
+    {"charm", {"charms"}, ACTION_CHARM, SCEN_TALK,
+     "Try charm goblin or charm bees.",
+     "That smells like flowers! Let's be friends.", "A heart for me? Let's be friends."},
+    {"spell", {"spells", "magic", "cast", "spark"}, ACTION_SPELL, SCEN_MYSTERY,
+     "The magic word is luma. Try it with a bee or a goblin.",
+     "Say luma to light up the hive.", "Say luma to light up my cave."},
+    {"luma", {NULL}, ACTION_LUMA, SCEN_MYSTERY,
+     "Luma! A little light appears.",
+     "Luma! The whole hive is glowing!", "Luma! Now I can see the cave walls."},
+    {"negotiate", {"negotiating", "negotiation", "truce", "peace", "deal"}, ACTION_NEGOTIATE, SCEN_TALK,
+     "Choose goblin or bees, then type negotiate.",
+     "Will you leave our hive in peace? Yes or no?",
+     "Shall we put this fight aside? Yes or no?"},
+    {"yes", {"accept", "agree"}, ACTION_PEACE, SCEN_TALK,
+     "Choose a character first.", "Deal! Let's share the flowers.",
+     "Agreed. We can talk in peace."},
+    {"no", {"decline", "refuse"}, ACTION_GUARD, SCEN_TALK,
+     "Choose a character first.", "Then I'll guard the hive.",
+     "Then I'll keep my guard up."},
+    {"torch", {"fire", "light"}, ACTION_TORCH, SCEN_DANGER,
+     "Look for t on the map. The torch weakens a goblin's bite.",
+     "Please keep the fire away.", "A torch can soften my bite."},
+    {"chest", {"heal", "health", "rest", "potion", "healing", "heals"}, ACTION_HEAL, SCEN_HEAL,
+     "Step on the chest to get up to 20 health back.",
+     "The chest can heal you.", "The chest can mend your wounds."},
+    {"guard", {"block"}, ACTION_GUARD, SCEN_TALK,
+     "A shield blocks the path.", "We guard the hive.", "I guard this corner."},
+    {"flee", {"run", "escape", "running", "fleeing"}, ACTION_FLEE, SCEN_ESCAPE,
+     "Leave a little space between you and the swarm.",
+     "Give the swarm some room!", "Go on. Take the open path."},
+    {"slash", {NULL}, ACTION_SLASH, SCEN_BATTLE,
+     "This shows a swing.", "Watch my wings!", "Watch where you swing!"},
+    {"stab", {"thrust"}, ACTION_STAB, SCEN_BATTLE,
+     "This shows a quick lunge.", "Stay away from the hive!", "Keep that away from me."},
+    {"sting", {"stings"}, ACTION_STING, SCEN_DANGER,
+     "Each nearby bee can sting for 5 health.",
+     "We sting when we're crowded.", "Give the bees room."},
+    {"bite", {"bites"}, ACTION_BITE, SCEN_DANGER,
+     "A goblin bites for 10, or 5 if you carry the torch.",
+     "Watch out for goblin teeth.", "My teeth are sharp. Let's talk."},
+    {"map", {"look", "north", "south", "east", "west"}, ACTION_MOVE, SCEN_EXPLORE,
+     "Use m on the map to find the chest or torch.",
+     "The gaps in the walls lead east.", "Watch for gaps in the walls."},
+    {"treasure", {"gold", "win", "done", "victory"}, ACTION_HEAL, SCEN_VICTORY,
+     "Look for the chest marked ##.", "My treasure is honey.", "Find the chest marked ##."},
+    {"help", {"scared", "die"}, ACTION_BEE_TALK, SCEN_TALK,
+     "Type goblin or bees, then try talk, charm or spell.",
+     "Try spell. I'll teach you a magic word.", "Try negotiate. We can make a deal."}
 };
 
-enum { TOPIC_COUNT = sizeof topics / sizeof topics[0] };  // How many topics we can check
+_Static_assert(sizeof chatWords / sizeof chatWords[0] <= CHAT_WORD_LIMIT,
+               "Make room for all the words in the guide");
 
-// This counts how many different words match each topic.
-// It returns the best topic number or -1 if no words match.
-static int scoreTopics(const char *sentence, int scores[TOPIC_COUNT]) {
-    int best = -1;  // No topic has any points yet
+// This returns the same list for the chat and the word guide.
+const ChatWord *chatDictionary(size_t *count) {
+    if (count != NULL) *count = sizeof chatWords / sizeof chatWords[0];
+    return chatWords;
+}
 
-    // Check each word once, even if the player typed it more than once.
-    for (int i = 0; i < TOPIC_COUNT; i++) {
-        scores[i] = 0;
-        for (int key = 0; key < 4 && topics[i].keys[key] != NULL; key++) {
-            if (hasWord(sentence, topics[i].keys[key])) {
-                scores[i]++;
-            }
-        }
-        if (scores[i] > 0 && (best < 0 || scores[i] > scores[best])) {
-            best = i;
+// This checks one whole word against each name and its other spellings.
+static const ChatWord *lookupChatWord(const char *text) {
+    size_t count;  // How many words are in the guide
+    const ChatWord *words = chatDictionary(&count);  // All the words we know
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(text, words[i].keyword) == 0) return &words[i];
+        for (size_t j = 0; j < sizeof words[i].aliases / sizeof words[i].aliases[0]; j++) {
+            if (words[i].aliases[j] == NULL) break;
+            if (strcmp(text, words[i].aliases[j]) == 0) return &words[i];
         }
     }
-    return best;
+    return NULL;
 }
 
-// This finds the best topic for the sentence or returns -1 if none match.
-int chatBotTopic(const char *sentence) {
-    int scores[TOPIC_COUNT];  // How many words matched each topic
-    return scoreTopics(sentence, scores);
-}
-
-// This uses the sentence to pick one of the three replies for a topic.
-static const char *topicReply(const char *sentence, int topic) {
-    // If no topic matched, show the player a word to try next.
-    static const char *const fallback[3] = {
-        "try asking about the torch, bees or chest.",
-        "try hello or help.",
-        "type animate to preview an action."
+// This lets us say "talk to the bees" or "please move" without adding new actions.
+static int joiningWord(const char *text) {
+    static const char *const words[] = {
+        "please", "to", "the", "a", "an", "with", "at", "on", "me", "can",
+        "you", "i", "my", "do", "how", "where", "is", "are", "what", "your"
     };
-    unsigned pick = hashWord(sentence) % 3;  // Which reply to use
-    if (topic < 0) {
-        return fallback[pick];
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+        if (strcmp(text, words[i]) == 0) return 1;
     }
-    return topics[topic].replies[pick];
+    return 0;
 }
 
-// This finds a topic and picks a reply for the player's sentence.
-const char *chatBot(const char *sentence) {
-    return topicReply(sentence, chatBotTopic(sentence));
+// This reads one word at a time so "bee" works but "beetle" does not.
+// A second character or a different action would make the request unclear.
+const ChatWord *chatFindWord(const char *line, ChatKind *target) {
+    ChatKind who = GENERAL_CHAT;   // No character named yet
+    const ChatWord *word = NULL;   // The action we found
+    int magic = 0;                 // We allow "word" after "magic"
+    if (target != NULL) *target = GENERAL_CHAT;
+    if (line == NULL || strlen(line) >= COMMAND_LINE_SIZE) return NULL;
+
+    while (*line != '\0') {
+        char text[COMMAND_LINE_SIZE];  // One word in lowercase
+        size_t length = 0;             // Letters we have copied
+        if (strchr(" \t,.!?;:", *line) != NULL) {
+            line++;
+            continue;
+        }
+        // The commands only use the letters a to z.
+        while (*line != '\0') {
+            int letter = tolower((unsigned char)*line);  // The next letter in the word
+            if (letter < 'a' || letter > 'z') break;
+            text[length++] = (char)letter;
+            line++;
+        }
+        if (length == 0) return NULL;
+        text[length] = '\0';
+        if (magic && (!strcmp(text, "word") || !strcmp(text, "words"))) {
+            magic = 0;
+            continue;
+        }
+        magic = strcmp(text, "magic") == 0;
+        if (joiningWord(text)) continue;
+
+        ChatKind name = GENERAL_CHAT;  // Check whether this word names a character
+        if (!strcmp(text, "bee") || !strcmp(text, "bees") || !strcmp(text, "swarm"))
+            name = BEE_DIALOGUE;
+        if (!strcmp(text, "goblin") || !strcmp(text, "goblins"))
+            name = GOBLIN_DIALOGUE;
+        if (name != GENERAL_CHAT) {
+            if (who != GENERAL_CHAT && who != name) return NULL;
+            who = name;
+            continue;
+        }
+
+        const ChatWord *next = lookupChatWord(text);  // The new word from the guide
+        if (next == NULL) return NULL;
+        if (word != NULL && word != next) {
+            // In "cast luma" the magic word tells us which spell to use.
+            if (word->action == ACTION_LUMA && next->action == ACTION_SPELL) continue;
+            if (word->action != ACTION_SPELL || next->action != ACTION_LUMA) return NULL;
+        }
+        word = next;
+    }
+    if (target != NULL) *target = who;
+    if (word == NULL && who != GENERAL_CHAT) return &chatWords[0];
+    return word;
+}
+
+// This gives the goblin its own talking picture instead of the bee's picture.
+int chatAction(const ChatWord *word, ChatKind speaker) {
+    if (word == NULL) return -1;
+    if (word->action == ACTION_BEE_TALK && speaker == GOBLIN_DIALOGUE)
+        return ACTION_GOBLIN_TALK;
+    return word->action;
+}
+
+// This remembers a deal until we answer it or start a different topic.
+const char *chatAnswer(Conversation *chat, const ChatWord *word) {
+    if (chat == NULL || word == NULL) return NULL;
+    int yes = strcmp(word->keyword, "yes") == 0;  // The player accepts a deal
+    int no = strcmp(word->keyword, "no") == 0;    // The player turns it down
+    if ((yes || no) && !chat->offered) return NULL;
+    if (chat->speaker == GENERAL_CHAT) return word->bot;
+
+    chat->offered = word->action == ACTION_NEGOTIATE;
+    if (yes || word->action == ACTION_CHARM) chat->friendly = 1;
+    if (no || word->action == ACTION_ATTACK || word->action == ACTION_SLASH ||
+        word->action == ACTION_STAB)
+        chat->friendly = 0;
+
+    if (chat->friendly && !strcmp(word->keyword, "talk"))
+        return chat->speaker == BEE_DIALOGUE ? "Hello, friend! Come see the hive."
+                                              : "Hello, friend. Pull up a stone.";
+    return chat->speaker == BEE_DIALOGUE ? word->bee : word->goblin;
 }
 
 // This turns the player's words into a shaded picture nine spaces wide.
@@ -326,24 +427,6 @@ void wordBitmapShow(const char *sentence) {
     panelTop(title);
     showBitmap(rows);
     panelBot();
-}
-
-// This shows the bot's reply, the word scores and both pictures.
-void chatBotShow(const char *sentence) {
-    int scores[TOPIC_COUNT];                   // How many words matched each topic
-    int best = scoreTopics(sentence, scores);  // The topic to mark in the list
-
-    printf("bot: \"%s\"\n", topicReply(sentence, best));
-    puts("Dictionary matches");
-    // Show the scores so the player can see why the bot picked that topic.
-    for (int i = 0; i < TOPIC_COUNT; i++) {
-        printf("  %-9s %d%s\n", topics[i].name, scores[i], i == best ? "  <- selected" : "");
-    }
-    if (best < 0) {
-        puts("  No match. Showing a fallback reply.");
-    }
-    dreamPicture(sentence);
-    wordBitmapShow(sentence);
 }
 
 // This replaces tabs and other nonprinting characters with a space.
@@ -522,32 +605,32 @@ void chatShowRecent(const ChatState *chat) {
     panelBot();
 }
 
-// This shows three pictures for each saved message without changing the chat.
+// This replays the saved replies without asking the character to decide again.
 void chatVideoShow(const ChatState *chat) {
-    if (!readableChat(chat)) {
-        return;
-    }
-    char title[PANEL_WIDTH];  // The message count or the frame name
-    char rows[5][12];         // The five rows to show in this frame
-
+    if (!readableChat(chat)) return;
     panelTop("CONVERSATION VIDEO");
-    if (chat->count == 0) {
-        panelLine("No chat yet. Try c, t or g first.");
-    } else {
-        snprintf(title, sizeof title, "Replaying %zu chat lines.", chat->count);
-        panelLine(title);
-    }
+    if (!chat->count) panelLine("No chat yet. Try c, t or g first.");
     panelBot();
 
-    // Start each message one frame later so the pictures vary during the replay.
     for (size_t i = 0; i < chat->count; i++) {
-        for (int frame = 0; frame < 3; frame++) {
-            snprintf(title, sizeof title, "FRAME %d/3 - %s", frame + 1, chat->who[i]);
-            panelTop(title);
+        const char *name = chat->who[i];  // The speaker stored with this message
+        ChatKind kind = GENERAL_CHAT;      // Change this if a character answered
+        if (!strcmp(name, "bee")) kind = BEE_DIALOGUE;
+        else if (!strcmp(name, "goblin")) kind = GOBLIN_DIALOGUE;
+        else if (strcmp(name, "bot")) {
             showMessage(chat, i);
-            wordBitmapFrame(chat->text[i], (int)i + frame, rows);
-            showBitmap(rows);
-            panelBot();
+            continue;
+        }
+
+        // An opening greeting has no player message before it.
+        const char *line = i > 0 && !strcmp(chat->who[i - 1], "you") ?
+                           chat->text[i - 1] : "talk";
+        const ChatWord *word = chatFindWord(line, NULL);  // The picture for this message
+        if (word == NULL) {
+            // Keep older chat lines readable even if we no longer know the word.
+            showMessage(chat, i);
+        } else {
+            actionChatReplay(chatAction(word, kind), name, chat->text[i]);
         }
     }
 }

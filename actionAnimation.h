@@ -16,7 +16,12 @@
 #define ACTION_GOBLIN_TALK      11  // A goblin talks
 #define ACTION_CHARM            12  // A heart moves across the screen
 #define ACTION_SPELL            13  // A spark moves across the screen
-#define ACTION_COUNT            14  // How many actions the game can show
+#define ACTION_MOVE             14  // The player follows the trail
+#define ACTION_NEGOTIATE        15  // Each side gets a turn to speak
+#define ACTION_PEACE            16  // Both sides meet by a white flag
+#define ACTION_ATTACK           17  // The other character dodges an attack
+#define ACTION_LUMA             18  // The light spreads across the path
+#define ACTION_COUNT            19  // How many actions the game can show
 
 // This structure keeps the pictures and captions for one action together.
 typedef struct Action3D {
@@ -31,7 +36,7 @@ typedef struct Action3D {
 // This structure holds the extra details that can change from one scene to the next.
 typedef struct ActionScene {
     const char *speaker; // Who is speaking
-    const char *line;    // The words used to make the moving picture
+    const char *line;    // The words to show with the picture
     const char *health;  // The player's health bar, if shown
     const char *items;   // The chest and torch details, if shown
     char opponent;       // Which letter replaces 'b', or zero to keep it
@@ -63,6 +68,9 @@ void actionShow(int id, unsigned turn);
 
 // Play the action with any extra details from the scene.
 void actionPlayScene(int id, unsigned turn, const ActionScene *scene);
+
+// Show the speaker's reply and the three pictures for the chosen action.
+void actionChatReplay(int id, const char *speaker, const char *reply);
 
 #endif
 

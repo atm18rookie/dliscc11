@@ -134,7 +134,82 @@ static const Action3D actionClips[ACTION_COUNT] = {
       { "A spark gathers.",
         "The spark crosses the gap.",
         "The rune flashes." },
-      12, 3 }
+      12, 3 },
+
+    { ACTION_MOVE, "move",
+      { { "           -->           ",
+          "  @       (b)            ",
+          " / \\   .  .  .  .  .     " },
+        { "               -->       ",
+          " .    @       (b)        ",
+          "  .  /|  .  .  .  .      " },
+        { "                    -->  ",
+          " .  .    @          (b)  ",
+          "   .    / \\  .  .  .     " } },
+      { "Follow the arrow.",
+        "Walk along the trail.",
+        "Your companion makes room." },
+      25, 3 },
+
+    { ACTION_NEGOTIATE, "negotiate",
+      { { "    .---.                ",
+          " @ <  ? |            (b) ",
+          "/ \\ '---'                " },
+        { "               .---.     ",
+          " @             | ?  >(b) ",
+          "/ \\            '---'     " },
+        { "    .---.      .---.     ",
+          " @ < ...|      |... >(b) ",
+          "/ \\ '---'      '---'     " } },
+      { "Ask a question.",
+        "Listen to the answer.",
+        "Talk it over." },
+      25, 3 },
+
+    { ACTION_PEACE, "peace",
+      { { "          |>             ",
+          " @        |          (b) ",
+          "/ \\      _|_             " },
+        { "          |--.           ",
+          "    @     |__|    (b)    ",
+          "   / \\   _|_             " },
+        { "        . |----. .       ",
+          "      @   |____| (b)     ",
+          "     / \\ _|_             " } },
+      { "Raise the white flag.",
+        "Meet by the flag.",
+        "Call a truce." },
+      25, 3 },
+
+    { ACTION_ATTACK, "attack",
+      { { "    !            ?       ",
+          "   @            (b)      ",
+          "  / \\          .   .     " },
+        { "       .--->       !     ",
+          "     @  ---->    (b)     ",
+          "    /|  .--->            " },
+        { "             \\|/      !  ",
+          "        @  -- *     (b)  ",
+          "       / \\   /|\\         " } },
+      { "Get ready.",
+        "The player lunges.",
+        "The other character jumps back." },
+      25, 3 },
+
+    { ACTION_LUMA, "luma",
+      { { "          .              ",
+          "  @   *             (b)  ",
+          " / \\      .              " },
+        { "          \\|/   .        ",
+          "  @   . --*--       (b)  ",
+          " / \\      /|\\            " },
+        { "    .   \\   |   /   .    ",
+          "  @   --  LUMA!  -- (b)  ",
+          " / \\ .  /   |   \\   .    " } },
+      { "A spark appears.",
+        "The light spreads.",
+        "Luma lights the path." },
+      25, 3 }
 };
 
 // This gives us the list of actions and tells us how many there are if we ask.
@@ -204,56 +279,12 @@ int actionChooseCombat(const char *seedText, unsigned turn) {
     return chooseThrough(seedText, turn, ACTION_STAB);
 }
 
-// This looks for action words in the sentence and returns -1 if none match.
-// For a word like fight, the turn helps us choose which action to show.
+// This uses the same word for the picture and the reply on every turn.
 int actionForSentence(const char *sentence, unsigned turn) {
-    if (sentence == NULL) {
-        return -1;
-    }
-
-    // Check the action first so that 'charm bee' shows the charm.
-    if (hasWord(sentence, "slash")) {
-        return ACTION_SLASH;
-    }
-    if (hasWord(sentence, "stab") || hasWord(sentence, "thrust")) {
-        return ACTION_STAB;
-    }
-    if (hasWord(sentence, "charm") || hasWord(sentence, "charms")) {
-        return ACTION_CHARM;
-    }
-    if (hasWord(sentence, "spell") || hasWord(sentence, "spells") ||
-        hasWord(sentence, "magic") || hasWord(sentence, "luma") ||
-        hasWord(sentence, "spark") || hasWord(sentence, "cast")) {
-        return ACTION_SPELL;
-    }
-    if (hasWord(sentence, "guard") || hasWord(sentence, "block")) {
-        return ACTION_GUARD;
-    }
-    if (hasWord(sentence, "flee") || hasWord(sentence, "run")) {
-        return ACTION_FLEE;
-    }
-    if (hasWord(sentence, "attack") || hasWord(sentence, "fight")) {
-        return actionChooseCombat(sentence, turn);
-    }
-    if (hasWord(sentence, "torch") || hasWord(sentence, "fire")) {
-        return ACTION_TORCH;
-    }
-    if (hasWord(sentence, "heal") || hasWord(sentence, "health") ||
-        hasWord(sentence, "chest")) {
-        return ACTION_HEAL;
-    }
-    if (hasWord(sentence, "sting") || hasWord(sentence, "bee") ||
-        hasWord(sentence, "bees") || hasWord(sentence, "swarm")) {
-        return ACTION_STING;
-    }
-    if (hasWord(sentence, "bite") || hasWord(sentence, "goblin") ||
-        hasWord(sentence, "goblins")) {
-        return ACTION_BITE;
-    }
-    if (hasWord(sentence, "action") || hasWord(sentence, "animate")) {
-        return actionChoose(sentence, turn);
-    }
-    return -1;
+    ChatKind speaker;  // The character named in the message
+    const ChatWord *word = chatFindWord(sentence, &speaker);  // The action in the message
+    (void)turn;
+    return chatAction(word, speaker);
 }
 
 // This picks a caption for the action or gives a message if the action is missing.
@@ -303,17 +334,21 @@ static int positionFrame(long long height, int redraw) {
 
 // This draws one frame with any message, health bar and items for the scene.
 static void renderFrame(const Action3D *action, int frame, const ActionScene *scene,
-                        const char *dialogue) {
+                        const char *dialogue, int chat) {
     char title[PANEL_WIDTH];  // The frame number and action name
     char line[PANEL_WIDTH];   // One row of the picture with space on the left
+    int margin = chat ? (PANEL_WIDTH - 4 - action->width) / 2 : 7;  // Centre the chat picture
+    // A goblin can talk about a bee, so keep the bee in its own pictures.
+    int bee = action->id == ACTION_STING || action->id == ACTION_BEE_ENCOUNTER ||
+              action->id == ACTION_BEE_TALK;
 
     snprintf(title, sizeof title, "FRAME %d/3 - %s", frame + 1, action->name);
     panelTop(title);
 
     // Change a copy of the row so the next fight can still show a bee.
     for (int row = 0; row < action->height; row++) {
-        snprintf(line, sizeof line, "       %s", action->frames[frame][row]);
-        if (scene->opponent != '\0') {
+        snprintf(line, sizeof line, "%*s%s", margin, "", action->frames[frame][row]);
+        if (scene->opponent != '\0' && !bee) {
             // Look for the bee's letter before drawing the other opponent.
             for (char *pixel = line; *pixel != '\0'; pixel++) {
                 if (*pixel == 'b') {
@@ -323,7 +358,7 @@ static void renderFrame(const Action3D *action, int frame, const ActionScene *sc
         }
         panelLine(line);
     }
-    if (dialogue[0] != '\0') {
+    if (!chat && dialogue[0] != '\0') {
         char bitmap[DIALOGUE_BITMAP_ROWS][12];  // Eleven marks and an ending zero on each row
         panelLine(dialogue);
         wordBitmapFrame(scene->line, frame, bitmap);
@@ -351,6 +386,7 @@ static void renderAction(int id, unsigned turn, const ActionScene *scene, int an
     char title[PANEL_WIDTH];                  // The name above the caption
     char dialogue[96] = "";                   // The speaker's name and words
     long long height;                         // Room for all the rows, even when text wraps
+    int chat = 0;                             // Show a chat reply in place of the usual caption
 
     if (action == NULL) {
         panelTop("ACTION ANIMATION");
@@ -365,16 +401,22 @@ static void renderAction(int id, unsigned turn, const ActionScene *scene, int an
     height = action->height + FRAME_BORDER_LINES;
     if (scene->speaker != NULL && scene->line != NULL) {
         snprintf(dialogue, sizeof dialogue, "%s: %s", scene->speaker, scene->line);
-        height += panelLineCount(dialogue) + DIALOGUE_BITMAP_ROWS;
-        panelTop("CONVERSATION VIDEO");
-        panelBot();
+        chat = strcmp(scene->speaker, "bee") == 0 || strcmp(scene->speaker, "goblin") == 0 ||
+               strcmp(scene->speaker, "bot") == 0;
+        if (!chat) {
+            height += panelLineCount(dialogue) + DIALOGUE_BITMAP_ROWS;
+            panelTop("CONVERSATION VIDEO");
+            panelBot();
+        }
     }
     height += panelLineCount(scene->health);
     height += panelLineCount(scene->items);
 
-    snprintf(title, sizeof title, "ACTION ANIMATION - %s", action->name);
+    // Keep the reply in view while the three pictures change below it.
+    snprintf(title, sizeof title, "%s - %s", chat ? "AGENTIC CHAT VIDEO" : "ACTION ANIMATION",
+             action->name);
     panelTop(title);
-    panelLine(actionReply(id, turn));
+    panelLine(chat ? dialogue : actionReply(id, turn));
     panelBot();
 
     // Check again before each frame in case the player resized the window.
@@ -382,7 +424,7 @@ static void renderAction(int id, unsigned turn, const ActionScene *scene, int an
         if (animate) {
             animate = positionFrame(height, frame != 0);
         }
-        renderFrame(action, frame, scene, dialogue);
+        renderFrame(action, frame, scene, dialogue, chat);
         if (animate) {
             if (fflush(stdout) == EOF) {
                 return;
@@ -400,5 +442,26 @@ void actionShow(int id, unsigned turn) {
 // This plays the action with the words and details for the current scene.
 void actionPlayScene(int id, unsigned turn, const ActionScene *scene) {
     renderAction(id, turn, scene, 1);
+}
+
+// This shows the same action and reply in a live chat and in a replay.
+void actionChatReplay(int id, const char *speaker, const char *reply) {
+    if (speaker == NULL || *speaker == '\0' || reply == NULL || *reply == '\0') {
+        return;
+    }
+
+    // A tip from the guide has no character in the picture.
+    if (strcmp(speaker, "bot") == 0) {
+        panelTop("CHAT GUIDE");
+        panelLine(reply);
+        panelBot();
+        return;
+    }
+
+    // Keep the bee in the picture unless the goblin is speaking.
+    const ActionScene scene = {
+        .speaker = speaker, .line = reply, .opponent = strcmp(speaker, "goblin") == 0 ? 'g' : '\0'
+    };
+    renderAction(id, 0, &scene, 1);
 }
 

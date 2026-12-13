@@ -266,53 +266,32 @@ const char *npcMoodName(int mood) {
     return "lazy";
 }
 
-// This uses the turn and the bee's position to pick line 0, 1 or 2.
-static int dialogueIndex(unsigned turn, int x, int y) {
-    // Take the remainder first so the sum stays small even after many turns.
-    int index = (int)(turn % 3u) + x % 3 + y % 3;
-    return (index % 3 + 3) % 3;
-}
-
-// This gives a special reply if the player mentions a torch or fire.
+// This lets the bee answer a question about the torch or greet the player.
 const char *npcReply(const Npc *bee, const char *sentence, unsigned turn) {
-    // These are the three things a bee can say about fire.
-    static const char *const torchScare[] = {
-        "eep! keep the fire away!", "not the torch, not the torch!", "fire bad! fire bad!"
-    };
-    if (!livingBee(bee)) {
-        return "There's no reply.";
-    }
-    if (sentence != NULL && (hasWord(sentence, "torch") || hasWord(sentence, "fire"))) {
-        return torchScare[dialogueIndex(turn, bee->x, 0)];
+    if (livingBee(bee) && (hasWord(sentence, "torch") || hasWord(sentence, "fire"))) {
+        return "Please keep the fire away.";
     }
     return npcTalk(bee, turn);
 }
 
-// This chooses what the bee says based on its goal, health and the turn.
+// This chooses a greeting based on the bee's health and what it is doing.
 const char *npcTalk(const Npc *bee, unsigned turn) {
-    // Each row has three lines for one goal. The turn and position decide which to use.
-    static const char *const lines[][3] = {
-        [GOAL_CHASE] = {"bzzz! we smell fear!", "the swarm hungers!", "get the shiny one!"},
-        [GOAL_FLEE] = {"the fire! keep it back!", "retreat! retreat!", "too bright, too bright!"},
-        [GOAL_GUARD] = {"this patch is ours.", "nothing gets past us.", "we watch. we wait."},
-        [GOAL_WANDER] = {"hmm, nice floor today.", "just drifting...", "where was i going?"}
-    };
-    // A wounded bee can flee before the player finds the torch.
-    static const char *const wounded[] = {
-        "ouch! my wings hurt!", "retreat! retreat!", "let me get away!"
-    };
+    (void)turn;  // Waiting a turn does not change the greeting
     if (!livingBee(bee)) {
         return "There's no reply.";
     }
-
-    int pick = dialogueIndex(turn, bee->x, bee->y);  // Which of the three lines the bee says
-    int goal = bee->goal;                          // Which row of replies to use
-    if (goal == GOAL_FLEE && bee->health < NPC_MAX_HEALTH / 2) {
-        return wounded[pick];
+    if (bee->health < NPC_MAX_HEALTH / 2) {
+        return "ouch! my wings hurt!";
     }
-    if (goal < GOAL_CHASE || goal > GOAL_WANDER) {
-        goal = GOAL_WANDER;
+    if (bee->goal == GOAL_CHASE) {
+        return "Hey! Stay away from our hive.";
     }
-    return lines[goal][pick];
+    if (bee->goal == GOAL_FLEE) {
+        return "Please give me some room.";
+    }
+    if (bee->goal == GOAL_GUARD) {
+        return "Hello. I'm guarding the hive.";
+    }
+    return "Hello. Where are you going?";
 }
 
