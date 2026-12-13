@@ -1,3 +1,9 @@
 bee: get the shiny one!
 you: luma
 bee: Bzz! Luma looks like a firefly.
+you: d
+bot: unparseable. the bot is a dictionary, not a wizard.
+you: run
+bot: try asking about the torch, the bees, or the chest.
+you: q
+bot: try asking about the torch, the bees, or the chest.

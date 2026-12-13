@@ -1,23 +1,28 @@
 #ifndef PLAYER_H
-#define PLAYER_H
+#define PLAYER_H  // Only include this header once
 
-// This holds the position, health, and map symbol for the player.
+#define PLAYER_MAX_HEALTH 100  // The most health the player can have
+
+// This structure stores the player's position, health, torch and map symbol.
 typedef struct Player {
-    // The column comes first, followed by the row.
-    int  x, y;
-    int  health;
-    // This flag is 1 when the player carries the torch.
-    int  torch;
-    char symbol;
+    int x;       // The player's column
+    int y;       // The player's row
+    int health;  // The game ends when health reaches 0
+    int torch;   // 1 means the player has the torch
+    char symbol; // The player's usual symbol on the map
 } Player;
 
-// This fills the starting player record.
-void playerInit(Player *p, int x, int y, int health);
-// This tries to move the player by the requested column and row offsets.
-void playerMove(Player *p, int dx, int dy);
-// This takes a positive amount of health away and stops at zero.
+// Start the player at (x, y) with the given health and no torch.
+void playerInit(Player *player, int x, int y, int health);
+
+// Move one space if the way is clear. Use dx for columns and dy for rows.
+void playerMove(Player *player, int dx, int dy);
+
+// Take away health without going below zero.
 void damageHealth(int *health, int amount);
-// This restores a positive amount of health up to the maximum.
+
+// Restore health up to the player's maximum.
 void healHealth(int *health, int amount);
 
 #endif
+

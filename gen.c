@@ -5,142 +5,192 @@
 #include "gen.h"
 #include "saveGame.h"
 
-// This turns text into a repeatable number for game choices and pictures.
+// This turns a word into a number that the game can use as a seed.
+// Multiply by 31 and add each new byte. Keep the full result for the seed.
 unsigned hashWord(const char *word) {
-    unsigned h;
-    for (h = 0; *word != '\0'; word++)
-        h = (unsigned char)*word + 31 * h;
-    return h;
+    unsigned hash = 0;    // The value so far
+
+    if (word == NULL) {
+        return 0;
+    }
+    while (*word != '\0') {
+        hash = hash * 31u + (unsigned char)*word;
+        word++;
+    }
+    return hash;
 }
 
-// This checks the map border and the rule for interior walls.
-int isWall(int x, int y) {
-    if (x <= 0 || x >= COLS - 1 || y <= 0 || y >= ROWS - 1)
-        return 1;
-    return (x * y) % 13 == 0 && (y % 5) != 0;
-}
-
-// This finds the shortest walkable route and gives the first step if requested.
-int shortestPath(int startX, int startY, int goalX, int goalY,
-                 int *stepX, int *stepY) {
-    typedef struct {
-        int x, y, distance;
-    } RouteTile;
-    // Each of these four directions costs one move.
-    const int directions[][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-    int visited[ROWS][COLS] = {{0}};
-    RouteTile queue[ROWS * COLS];
-    int head = 0, tail = 0;
-
-    // A route needs two open tiles, and reaching your current tile takes zero moves.
-    if (isWall(startX, startY) || isWall(goalX, goalY))
-        return -1;
-    if (startX == goalX && startY == goalY) {
-        if (stepX) *stepX = startX;
-        if (stepY) *stepY = startY;
+// This checks for a whole word, so "Bee!" matches "bee" but "beetle" does not.
+int hasWord(const char *text, const char *word) {
+    if (text == NULL || word == NULL || *word == '\0') {
         return 0;
     }
 
-    // Search outward from the goal so the tile just before the start tells us which way to go.
-    queue[tail++] = (RouteTile){goalX, goalY, 0};
-    visited[goalY][goalX] = 1;
-    while (head < tail) {
-        // The queue checks nearer tiles before tiles farther from the goal.
-        RouteTile tile = queue[head++];
-        int i;
-        for (i = 0; i < 4; i++) {
-            int x = tile.x + directions[i][0];
-            int y = tile.y + directions[i][1];
+    // Skip a possible match if a letter or digit comes just before it.
+    for (const char *start = text; *start != '\0'; start++) {
+        if (start != text && isalnum((unsigned char)start[-1])) {
+            continue;
+        }
 
-            if (isWall(x, y) || visited[y][x])
-                continue;
-            if (x == startX && y == startY) {
-                if (stepX) *stepX = tile.x;
-                if (stepY) *stepY = tile.y;
-                return tile.distance + 1;
+        size_t matched = 0;    // How many bytes match so far
+        while (word[matched] != '\0' && start[matched] != '\0' &&
+               tolower((unsigned char)start[matched]) ==
+               tolower((unsigned char)word[matched])) {
+            matched++;
+        }
+        if (word[matched] == '\0' && !isalnum((unsigned char)start[matched])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// This checks the map edges and the walls in every thirteenth column.
+// We leave a gap in those walls every five rows so the player can get through.
+int isWall(int x, int y) {
+    if (x <= 0 || x >= COLS - 1 || y <= 0 || y >= ROWS - 1) {
+        return 1;
+    }
+    return x % 13 == 0 && y % 5 != 0;
+}
+
+// This structure stores the position of one space on the map.
+typedef struct Tile {
+    int x;    // The column
+    int y;    // The row
+} Tile;
+
+// This finds the fewest steps to a goal using breadth-first search.
+// Search back from the goal. The space beside the start gives the first move.
+int shortestPath(int startX, int startY, int goalX, int goalY,
+                 int *stepX, int *stepY) {
+    // Try right, left, down and up in that order to break ties.
+    static const Tile moves[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    Tile frontier[ROWS * COLS];           // Spaces in the order we find them
+    unsigned char seen[ROWS][COLS] = {0}; // 1 means the space is already on the list
+    int discovered = 1;                   // The goal is the first space on the list
+    int distance = 0;                     // Steps from the goal
+
+    if (isWall(startX, startY) || isWall(goalX, goalY)) {
+        return -1;
+    }
+    if (startX == goalX && startY == goalY) {
+        if (stepX != NULL) *stepX = startX;
+        if (stepY != NULL) *stepY = startY;
+        return 0;
+    }
+    frontier[0] = (Tile){goalX, goalY};
+    seen[goalY][goalX] = 1;
+
+    // Check all spaces one step from the goal, then two steps, and so on.
+    for (int visited = 0; visited < discovered; distance++) {
+        const int layerEnd = discovered;    // Where the next group of spaces starts
+        while (visited < layerEnd) {
+            const Tile tile = frontier[visited++];    // The space to check
+            // Check for a wall first so we never look beyond the edges of the array.
+            for (size_t i = 0; i < sizeof moves / sizeof moves[0]; i++) {
+                const int x = tile.x + moves[i].x;    // The next column
+                const int y = tile.y + moves[i].y;    // The next row
+                if (isWall(x, y) || seen[y][x]) {
+                    continue;
+                }
+                if (x == startX && y == startY) {
+                    if (stepX != NULL) *stepX = tile.x;
+                    if (stepY != NULL) *stepY = tile.y;
+                    return distance + 1;
+                }
+                seen[y][x] = 1;
+                frontier[discovered++] = (Tile){x, y};
             }
-            // Mark the tile now so it only goes into the queue once.
-            visited[y][x] = 1;
-            queue[tail++] = (RouteTile){x, y, tile.distance + 1};
         }
     }
     return -1;
 }
 
-// This picks a floor shade from the tile and the current frame.
+// This picks the floor symbol for one map space in the current frame.
 char floorChar(int x, int y, int frame) {
-    int v = (x * x + y * y + frame * 37) % 10;
-    return intensityToChar(180 + v * 7);
+    const int column = x % 10;    // The column in the pattern
+    const int row = y % 10;       // The row in the pattern
+    // Use small numbers before squaring so large coordinates cannot overflow.
+    int shade = (column * column + row * row + (frame % 10) * 37) % 10;
+    if (shade < 0) shade += 10;   // Keep the shade between 0 and 9
+    return intensityToChar(180 + shade * 7);
 }
 
-// This resets the world and places the player, objects, bees, and stars.
+// This starts a new game with full health, an empty history and a fresh map.
 void gameInit(GameState *game) {
-    int index;
-
+    if (game == NULL) {
+        return;
+    }
     *game = (GameState){0};
     game->randomState = (uint32_t)hashWord("bitscene");
-    playerInit(&game->player, 2, 2, 100);
+    playerInit(&game->player, 2, 2, PLAYER_MAX_HEALTH);
     initDictionary(game->objects, &game->objectCount);
-    for (index = 0; index < NPC_COUNT; index++) {
-        npcInit(&game->swarm[index], 8 + index * 4, 5 + index % 3, index % 3);
+
+    // Start the bees four columns apart and give them one of three moods.
+    for (int i = 0; i < NPC_COUNT; i++) {
+        npcInit(&game->swarm[i], 8 + i * 4, 5 + i % 3, i % 3);
     }
-    for (index = 0; index < STAR_COUNT; index++) {
-        spriteInit(&game->stars[index], hashWord("star") + (unsigned)index * 13u,
-                   8 + index * 11);
+
+    // Give each star its own starting column and seed.
+    for (int i = 0; i < STAR_COUNT; i++) {
+        spriteInit(&game->stars[i], hashWord("star") + (unsigned)i * 13u,
+                   8 + i * 11);
     }
 }
 
-// This advances the saved random state and returns the next number.
+// This gives the game its next random number.
+// Save the 32-bit value for the next roll and use bits 16 to 30 for this one.
 unsigned gameRandom(GameState *game) {
+    if (game == NULL) {
+        return 0;
+    }
     game->randomState = game->randomState * UINT32_C(1103515245) + UINT32_C(12345);
-    return (unsigned)((game->randomState / UINT32_C(65536)) % UINT32_C(32768));
+    return (unsigned)((game->randomState >> 16) & UINT32_C(32767));
 }
 
-// This reads one command line and reports whether it is ready to use.
+// This reads one line and trims spaces and tabs from both ends.
+// Finish reading a bad line so the rest cannot become another command.
 InputResult readInputLine(FILE *stream, char line[], size_t capacity) {
-    size_t length = 0;
-    size_t start = 0;
-    int invalid = 0;
-    int carriageReturn = 0;
-    int character;
+    size_t length = 0;       // Bytes kept before trimming
+    size_t start = 0;        // Where the text starts
+    int invalid = 0;         // 1 means discard this line
+    int pendingCR = 0;       // 1 means the last byte was a carriage return
+    int ch;                  // An int can hold any input byte or EOF
 
-    if (capacity == 0) {
+    if (capacity == 0 || line == NULL || stream == NULL) {
         return INPUT_INVALID;
     }
 
-    // Keep reading to the end of the line, even if an earlier byte made it invalid.
-    while ((character = fgetc(stream)) != EOF && character != '\n') {
-        if (invalid || carriageReturn) {
+    while ((ch = fgetc(stream)) != EOF && ch != '\n') {
+        if (invalid || pendingCR) {
             invalid = 1;
-        } else if (character == '\r') {
-            carriageReturn = 1;
-        } else if ((character < ' ' && character != '\t') || character == 127 ||
-                   length == capacity - 1) {
+        } else if (ch == '\r') {
+            pendingCR = 1;
+        } else if ((ch < ' ' && ch != '\t') || ch > '~' || length == capacity - 1) {
             invalid = 1;
         } else {
-            line[length++] = (char)character;
+            line[length++] = (char)ch;
         }
     }
     line[length] = '\0';
-
     if (ferror(stream)) {
+        line[0] = '\0';
         return INPUT_END;
     }
-    if (invalid) {
+    if (invalid || (pendingCR && ch == EOF)) {
+        line[0] = '\0';
         return INPUT_INVALID;
     }
-    if (character == EOF && length == 0) {
+    if (ch == EOF && length == 0) {
         return INPUT_END;
     }
 
-    // Skip spaces at both ends before copying the command to the front of the buffer.
-    while (start < length && isspace((unsigned char)line[start])) {
-        start++;
-    }
-    while (length > start && isspace((unsigned char)line[length - 1])) {
-        length--;
-    }
+    // Use memmove because the text can overlap as it shifts to the left.
+    while (start < length && isspace((unsigned char)line[start])) start++;
+    while (length > start && isspace((unsigned char)line[length - 1])) length--;
     memmove(line, line + start, length - start);
     line[length - start] = '\0';
     return INPUT_OK;
 }
+

@@ -1,40 +1,43 @@
 #ifndef OBJECTGAME_H
-#define OBJECTGAME_H
+#define OBJECTGAME_H  // Only include this header once
+
 #include "canvasCode.h"
 
-// These are the number of object slots and the starting health of a goblin.
-#define DICT_MAX 12
-#define GOBLIN_MAX_HEALTH 30
+#define DICT_MAX 12            // The chest, two goblins, the torch and eight animations
+#define GOBLIN_MAX_HEALTH 30   // How much health each goblin starts with
 
-// This holds one map object, its picture, and what happens when you reach it.
+// This structure stores one object's picture and what happens when the player finds it.
 typedef struct Dictionary3D {
-    char        word[32];
-    // These pointers hold up to three rows of map art.
-    const char *stamp[3];
-    int         width, height;
-    int         layer;
-    // This is the column and row of the picture corner.
-    int         x, y;
-    char        relation[32];
-    // This is an amount for a tile effect or the ID of an animation.
-    int         effect;
-    // This flag is 1 until the one-time tile event has been used.
-    int         alive;
-    // This is the goblin health, stored separately from the tile event.
-    int         health;
+    char word[32];        // The name of the object
+    const char *stamp[3]; // The picture to draw, one row at a time
+    int width;            // How many columns the picture covers
+    int height;           // How many rows the picture covers
+    int x;                // The picture's leftmost column
+    int y;                // The picture's top row
+    char relation[32];    // What the object does when the player reaches it
+    int effect;           // The amount of health lost or gained, or the animation number
+    int alive;            // 1 means the player can still trigger this event
+    int health;           // The goblin's health, or 0 for other objects
 } Dictionary3D;
 
-// This fills the object list and reports how many slots it used.
+// Set up the starting objects and record how many were copied if count is given.
 void initDictionary(Dictionary3D dict[], int *count);
-// This checks whether the object is a goblin.
-int objectIsGoblin(const Dictionary3D *obj);
-// This gives the reply for a goblin and the current situation.
+
+// Return 1 for a goblin, even after the player defeats it.
+int objectIsGoblin(const Dictionary3D *object);
+
+// Choose a reply using the message, the goblin's health and the player's torch.
 const char *goblinReply(const Dictionary3D *goblin, const char *message, int hasTorch);
-// This gives a living goblin index or -1 if none is in reach.
+
+// Find a living goblin on the player's space or one step up, down, left or right.
+// Return its index, or -1 if none is in reach.
 int goblinInReach(const Dictionary3D dict[], int count, int x, int y);
-// This draws one object on the map canvas.
-void stampObject(char grid[ROWS][COLS], const Dictionary3D *obj);
-// This finds an active object on a map tile or returns NULL.
+
+// Draw the object on the map without covering walls.
+void stampObject(char grid[ROWS][COLS], const Dictionary3D *object);
+
+// Find the top unused object at (x, y), or return NULL if there is none.
 Dictionary3D *lookupObject(Dictionary3D dict[], int count, int x, int y);
 
 #endif
+

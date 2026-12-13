@@ -1,56 +1,83 @@
-#include "canvasCode.h"
+#include <stddef.h>
+
 #include "player.h"
 #include "gen.h"
 
-// This is the most health the player can have.
-enum { MAX_HEALTH = 100 };
-
 // This keeps health between zero and the maximum.
 static int boundedHealth(int health) {
-    if (health < 0) return 0;
-    if (health > MAX_HEALTH) return MAX_HEALTH;
+    if (health < 0) {
+        return 0;
+    }
+    if (health > PLAYER_MAX_HEALTH) {
+        return PLAYER_MAX_HEALTH;
+    }
     return health;
 }
 
-// This gives the player a starting position, health, and map symbol.
-void playerInit(Player *p, int x, int y, int health) {
-    p->x = x;
-    p->y = y;
-    p->health = boundedHealth(health);
-    p->torch = 0;
-    p->symbol = '@';
-}
-
-// This moves the player when the requested destination is open.
-void playerMove(Player *p, int dx, int dy) {
-    int nx, ny;
-    // Reject invalid starting coordinates and very large offsets before adding them.
-    if (p->x < 0 || p->x >= COLS || p->y < 0 || p->y >= ROWS ||
-        dx <= -COLS || dx >= COLS || dy <= -ROWS || dy >= ROWS)
+// This puts the player at (x, y) with the starting health and no torch.
+void playerInit(Player *player, int x, int y, int health) {
+    if (player == NULL) {
         return;
-
-    nx = p->x + dx;
-    ny = p->y + dy;
-    if (!isWall(nx, ny)) {
-        p->x = nx;
-        p->y = ny;
     }
 
+    player->x = x;
+    player->y = y;
+    player->health = boundedHealth(health);
+    player->torch = 0;
+    player->symbol = '@';
 }
 
-// This takes health away and stops at zero.
+// This moves the player one space if the way is clear.
+void playerMove(Player *player, int dx, int dy) {
+    if (player == NULL || isWall(player->x, player->y)) {
+        return;
+    }
+
+    // Check the step before adding it so the player cannot jump over a wall.
+    int horizontal = (dx == -1 || dx == 1) && dy == 0;  // 1 means one space left or right
+    int vertical = (dy == -1 || dy == 1) && dx == 0;    // 1 means one space up or down
+    if (!horizontal && !vertical) {
+        return;
+    }
+
+    int nextX = player->x + dx;  // The column the player wants to enter
+    int nextY = player->y + dy;  // The row the player wants to enter
+    if (!isWall(nextX, nextY)) {
+        player->x = nextX;
+        player->y = nextY;
+    }
+}
+
+// This takes away health after a hit and stops at zero.
 void damageHealth(int *health, int amount) {
-    int current = boundedHealth(*health);
-    if (amount > 0)
-        current = amount >= current ? 0 : current - amount;
+    if (health == NULL) {
+        return;
+    }
+
+    int current = boundedHealth(*health);  // Health before the hit
+    if (amount > 0) {
+        if (amount > current) {
+            amount = current;
+        }
+        current -= amount;
+    }
     *health = current;
 }
 
-// This adds health up to the maximum.
+// This restores health and stops when the player reaches full health.
 void healHealth(int *health, int amount) {
-    int current = boundedHealth(*health);
-    if (amount > 0)
-        // Check the room left before adding the healing amount.
-        current = amount >= MAX_HEALTH - current ? MAX_HEALTH : current + amount;
+    if (health == NULL) {
+        return;
+    }
+
+    int current = boundedHealth(*health);        // Health before healing
+    int missing = PLAYER_MAX_HEALTH - current;   // How much health the player can get back
+    if (amount > 0) {
+        if (amount > missing) {
+            amount = missing;
+        }
+        current += amount;
+    }
     *health = current;
 }
+

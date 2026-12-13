@@ -3,37 +3,42 @@
 
 #include <stdio.h>
 
-// This is the space for a command and its ending zero byte.
-#define COMMAND_LINE_SIZE 64
+#define COMMAND_LINE_SIZE 64    // Room for 63 bytes and the final zero
 
-struct GameState;
+struct GameState;              // The full structure is in saveGame.h
 
-// This turns text into a repeatable number.
+// Turn a word into a seed, or return 0 for NULL.
 unsigned hashWord(const char *word);
 
-// This checks whether a tile is blocked or outside the map.
+// Look for a whole word, treating capital and lowercase letters alike.
+int hasWord(const char *text, const char *word);
+
+// Check whether a space is a wall or lies outside the map.
 int isWall(int x, int y);
 
-// This gives the shortest route length and its first step if requested.
+// Find the fewest steps to the goal, or return -1 if there is no route.
+// Give the first move through stepX and stepY when the caller supplies them.
 int shortestPath(int startX, int startY, int goalX, int goalY,
                  int *stepX, int *stepY);
 
-// This returns the floor shade for a tile and frame.
+// Choose the floor symbol for this space and frame.
 char floorChar(int x, int y, int frame);
 
-// These are the possible results of reading a command line.
+// These values tell the game what happened when it read a line.
 typedef enum InputResult {
-    INPUT_END,
-    INPUT_OK,
-    INPUT_INVALID
+    INPUT_END,      // End of input or a read error
+    INPUT_OK,       // A line that may be empty after trimming
+    INPUT_INVALID   // Bad arguments, invalid text or a line that is too long
 } InputResult;
 
-// This reads one line from the supplied input stream.
+// Read and trim one line, leaving room for the final zero.
 InputResult readInputLine(FILE *stream, char line[], size_t capacity);
 
-// This fills a game record with its starting values.
+// Set up the player, map, bees and stars for a new game.
 void gameInit(struct GameState *game);
-// This advances the saved random state and returns the next number.
+
+// Get the next random number from 0 to 32767.
 unsigned gameRandom(struct GameState *game);
 
 #endif
+

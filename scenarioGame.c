@@ -1,234 +1,254 @@
 #include <stdio.h>
 #include <string.h>
-#include "scenarioGame.h"
-#include "gen.h"
-#include "dreamSprite.h"
 
-// Each scene combines matching words, a caption, a spot count, and a sideways drift.
+#include "scenarioGame.h"
+#include "dreamSprite.h"
+#include "gen.h"
+
+// If two scenes match a message, use the one that comes first in this list.
 static const Scenario3D scenarios[SCEN_COUNT] = {
-    { SCEN_BATTLE,  "battle",
-      { "fight", "attack", "sword", "hit" },
-      "steel answers first.", 14, 3 },
-    { SCEN_HEAL,    "healing",
-      { "heal", "chest", "potion", "rest" },
-      "the light pours back in.", 8, 1 },
-    { SCEN_TALK,    "conversation",
-      { "hello", "hi", "talk", "chat" },
-      "words become weather.", 10, 2 },
-    { SCEN_ESCAPE,  "escape",
-      { "run", "flee", "escape", "go" },
-      "the exit learns your name.", 9, 5 },
-    { SCEN_DANGER,  "danger",
-      { "bee", "sting", "goblin", "bite" },
-      "small wings, sharp math.", 12, 4 },
-    { SCEN_MYSTERY, "mystery",
-      { "dream", "magic", "secret", "why" },
-      "the map dreams back.", 11, 2 },
-    { SCEN_EXPLORE, "explore",
-      { "map", "walk", "north", "look" },
-      "every step redraws the world.", 10, 2 },
-    { SCEN_VICTORY, "victory",
-      { "win", "gold", "treasure", "done" },
-      "the chest opens like a sunrise.", 13, 1 },
+    {SCEN_BATTLE, "battle",
+     {"fight", "attack", "sword", "hit", "attacks", "fighting", "slash", "stab"},
+     "steel answers first.", 14, 3},
+    {SCEN_HEAL, "healing",
+     {"heal", "chest", "potion", "rest", "healing", "health", "heals"},
+     "the light pours back in.", 8, 1},
+    {SCEN_TALK, "conversation",
+     {"hello", "hi", "talk", "chat", "talking", "hey"},
+     "words become weather.", 10, 2},
+    {SCEN_ESCAPE, "escape",
+     {"run", "flee", "escape", "go", "running", "fleeing"},
+     "the exit learns your name.", 9, 5},
+    {SCEN_DANGER, "danger",
+     {"bee", "sting", "goblin", "bite", "bees", "goblins", "stings", "bites",
+      "swarm", "torch", "fire"},
+     "small wings, sharp math.", 12, 4},
+    {SCEN_MYSTERY, "mystery",
+     {"dream", "magic", "secret", "why", "spell", "luma"},
+     "the map dreams back.", 11, 2},
+    {SCEN_EXPLORE, "explore",
+     {"map", "walk", "north", "look", "east", "west", "south", "walking"},
+     "every step redraws the world.", 10, 2},
+    {SCEN_VICTORY, "victory",
+     {"win", "gold", "treasure", "done", "victory"},
+     "the chest opens like a sunrise.", 13, 1}
 };
 
-// This gives callers the catalog and its size if they ask for it.
+// Start with a blank space and use darker marks as the shade goes up.
+static const char sceneInk[] = " .:-=+*#%@";
+
+enum {
+    DARKEST = sizeof sceneInk - 2,          // The last mark before the final zero
+    TARGET_INK = SCEN_ROWS * SCEN_COLS / 4,  // Aim to fill one quarter of the picture
+    SCENE_TRIALS = 3,                  // Pictures to try for each frame
+    SCENE_FRAMES = 3                   // Frames to show for each scene
+};
+
+// This returns the shared list of scenes and, if asked, the number of scenes.
 const Scenario3D *scenarioDictionary(int *count) {
-    if (count != NULL) *count = SCEN_COUNT;
+    if (count != NULL) {
+        *count = SCEN_COUNT;
+    }
     return scenarios;
 }
 
-// This checks a scene ID before looking it up.
+// This finds a scene by number, or returns NULL if the number is out of range.
 const Scenario3D *scenarioById(int id) {
-    if (id < 0 || id >= SCEN_COUNT) return NULL;
+    if (id < 0 || id >= SCEN_COUNT) {
+        return NULL;
+    }
     return &scenarios[id];
 }
 
-// This uses the first keyword match in general chat or picks a fallback from the seed.
+// This finds the first scene with a word that matches the message.
+// If none match, use the seed so the same message and turn give the same scene.
 const Scenario3D *scenarioForSentence(const char *sentence, unsigned seed) {
-    int i, k;
-    for (i = 0; i < SCEN_COUNT; i++)
-        for (k = 0; k < 4; k++)
-            if (strstr(sentence, scenarios[i].keys[k]) != NULL)
-                return &scenarios[i];
-    // Use the remainder to get a valid scene index even when no keyword matched.
+    for (int id = 0; id < SCEN_COUNT; id++) {
+        const Scenario3D *scene = &scenarios[id];    // The scene to check
+        const size_t limit = sizeof scene->keys / sizeof scene->keys[0];  // Keyword slots
+        for (size_t key = 0; key < limit && scene->keys[key] != NULL; key++) {
+            if (hasWord(sentence, scene->keys[key])) {
+                return scene;
+            }
+        }
+    }
     return &scenarios[seed % SCEN_COUNT];
 }
 
-// Space is the lightest mark and @ has the highest ink weight.
-static const char INK[] = " .:-=+*#%@";
-
-// This finds the number that belongs to an ASCII mark.
-static int weightOf(char c) {
-    int i;
-    for (i = 0; i < 10; i++)
-        if (INK[i] == c) return i;
+// This finds how dark a mark is and treats unknown marks as blank spaces.
+static int weightOf(char mark) {
+    for (int weight = 0; weight <= DARKEST; weight++) {
+        if (sceneInk[weight] == mark) {
+            return weight;
+        }
+    }
     return 0;
 }
 
-// This turns a weight back into a mark without leaving the range of the ink list.
-static char charOf(int w) {
-    if (w < 0) w = 0;
-    if (w > 9) w = 9;
-    return INK[w];
-}
+// This draws a round spot with a dark centre and a lighter edge.
+// Where two spots meet, keep the darker mark.
+static void drawSpot(char img[SCEN_ROWS][SCEN_COLS], int centreX, int centreY,
+                     int radius, int boost) {
+    const int limit = radius * radius;    // The radius squared
 
-// This mixes the seed bits in a repeatable way.
-static unsigned mixN(unsigned h) { return h * 2654435761u; }
+    // Check a square around the centre and skip parts outside the circle or picture.
+    for (int dy = -radius; dy <= radius; dy++) {
+        const int row = centreY + dy;     // The row to draw on
+        if (row < 0 || row >= SCEN_ROWS) continue;
 
-// This paints one possible scene on a blank picture.
-void scenarioGenerate(const Scenario3D *sc, unsigned seed, int frame,
-                      char img[SCEN_ROWS][SCEN_COLS]) {
-    int i, r, c, dy, dx;
-    // Limit and wrap the sideways drift so spot centers stay within the drawing area.
-    int span = SCEN_COLS - 4;
-    int offset = ((frame % span) * (sc->drift % span)) % span;
-    if (offset < 0) offset += span;
+        for (int dx = -radius; dx <= radius; dx++) {
+            const int col = centreX + dx;             // The column to draw in
+            const int distance = dx * dx + dy * dy;   // Squared distance from the centre
+            if (col < 0 || col >= SCEN_COLS || distance > limit) continue;
 
-    // Fill the picture with spaces before any spot is drawn.
-    for (r = 0; r < SCEN_ROWS; r++)
-        for (c = 0; c < SCEN_COLS; c++)
-            img[r][c] = ' ';
-
-    // Vary the seed for each spot so it can get a different center and radius.
-    for (i = 0; i < sc->density; i++) {
-        unsigned h = mixN(seed + (unsigned)i * 97u);
-        int cx  = 2 + ((int)(h % (unsigned)span) + offset) % span;
-        int cy  = 1 + (int)((h >> 8) % (SCEN_ROWS - 2));
-        int rad = 1 + (int)((h >> 16) % 3);
-        int near = (int)((h >> 24) & 1);
-
-        // Only draw offsets inside the radius and fade the marks toward the edge.
-        for (dy = -rad; dy <= rad; dy++)
-            for (dx = -rad; dx <= rad; dx++) {
-                int d2 = dx * dx + dy * dy;
-                int w, rr, cc;
-                if (d2 > rad * rad) continue;
-                w = (rad * rad - d2 + 1) * 9 / (rad * rad + 1);
-                if (near) w += 3;
-                if (w > 9) w = 9;
-                rr = cy + dy; cc = cx + dx;
-                if (rr < 0 || rr >= SCEN_ROWS || cc < 0 || cc >= SCEN_COLS)
-                    continue;
-                // Keep the brighter mark when two spots overlap.
-                if (w > weightOf(img[rr][cc]))
-                    img[rr][cc] = charOf(w);
+            // Use a lighter mark as the distance from the centre grows.
+            int weight = (limit - distance + 1) * DARKEST / (limit + 1) + boost;
+            if (weight > DARKEST) weight = DARKEST;
+            if (weight > weightOf(img[row][col])) {
+                img[row][col] = sceneInk[weight];
             }
+        }
     }
 }
 
-// This gives a picture a score based on how much ink and contrast it has.
+// This draws a picture from a seed and shifts the spots sideways each frame.
+void scenarioGenerate(const Scenario3D *sc, unsigned seed, int frame,
+                      char img[SCEN_ROWS][SCEN_COLS]) {
+    if (img == NULL) return;
+    memset(img, ' ', SCEN_ROWS * sizeof img[0]);
+    if (sc == NULL || sc->density <= 0 || sc->density > SCEN_ROWS * SCEN_COLS) {
+        return;
+    }
+
+    const int span = SCEN_COLS - 4;    // Leave two columns on each side
+    int offset = ((frame % span) * (sc->drift % span)) % span;    // How far to move the spots
+    if (offset < 0) offset += span;
+
+    // Use different bits of the same number to choose the size and shade of each spot.
+    for (int spot = 0; spot < sc->density; spot++) {
+        unsigned bits = (seed + (unsigned)spot * 97u) * 2654435761u;  // The number for this spot
+        int x = 2 + ((int)(bits % (unsigned)span) + offset) % span; // The centre column
+        int y = 1 + (int)((bits >> 8) % (SCEN_ROWS - 2));           // The centre row
+        int radius = 1 + (int)((bits >> 16) % 3);                   // A radius from 1 to 3
+        int boost = ((bits >> 24) & 1u) ? 3 : 0;                    // Extra shade for darker spots
+        drawSpot(img, x, y, radius, boost);
+    }
+}
+
+// This scores a picture by how much space it fills and how often the shade changes.
 int scenarioCritic(const char img[SCEN_ROWS][SCEN_COLS]) {
-    int r, c, inked = 0, contrast = 0, score;
-    for (r = 0; r < SCEN_ROWS; r++)
-        for (c = 0; c < SCEN_COLS; c++) {
-            if (img[r][c] != ' ') inked++;
-            if (c + 1 < SCEN_COLS && weightOf(img[r][c]) != weightOf(img[r][c + 1]))
-                contrast++;
+    int inked = 0;        // How many spaces have a mark
+    int contrast = 0;     // Shade changes along the rows
+
+    if (img == NULL) return -1;
+    for (int row = 0; row < SCEN_ROWS; row++) {
+        int previous = -1;    // The first column has no mark to its left
+        for (int col = 0; col < SCEN_COLS; col++) {
+            const int shade = weightOf(img[row][col]);    // The shade at this spot
+            if (img[row][col] != ' ') inked++;
+            if (col > 0 && previous != shade) contrast++;
+            previous = shade;
         }
-    // Favor pictures with about 120 marked cells and add points for changes between neighbors.
-    score = 100 - (inked > 120 ? inked - 120 : 120 - inked) / 2;
+    }
+
+    int difference = inked - TARGET_INK;    // How far the mark count is from the target
+    if (difference < 0) difference = -difference;
+    int score = 100 - difference / 2;       // Lose one point for every two marks off target
     if (score < 0) score = 0;
     return score + contrast / 8;
 }
 
-// This tries three pictures and uses the one with the highest score.
+// This tries three pictures and keeps the first one with the highest score.
 void scenarioGenerateBest(const Scenario3D *sc, unsigned seed, int frame,
                           char img[SCEN_ROWS][SCEN_COLS]) {
-    char cand[SCEN_ROWS][SCEN_COLS];
-    int salt, bestScore = -1, bestSalt = 0;
-    // Each trial adds a different amount to the seed to get a different picture.
-    for (salt = 0; salt < 3; salt++) {
-        int sc2;
-        scenarioGenerate(sc, seed + (unsigned)(salt * 7919), frame, cand);
-        sc2 = scenarioCritic(cand);
-        if (sc2 > bestScore) { bestScore = sc2; bestSalt = salt; }
-    }
-    // Draw the winner again from its seed so we only need to store one trial picture.
-    scenarioGenerate(sc, seed + (unsigned)(bestSalt * 7919), frame, img);
-}
+    char candidate[SCEN_ROWS][SCEN_COLS];    // The picture being scored
+    int bestScore = -1;                      // Start below the lowest valid score
 
-// This blends the old and new pictures using their ink weights.
-void scenarioMorph(const char prev[SCEN_ROWS][SCEN_COLS],
-                   const char next[SCEN_ROWS][SCEN_COLS],
-                   int step, int steps,
-                   char out[SCEN_ROWS][SCEN_COLS]) {
-    int r, c;
-    // Copy the target when the blend is over or there are no steps to draw.
-    if (steps <= 0 || step >= steps) {
-        memmove(out, next, SCEN_ROWS * SCEN_COLS);
-        return;
-    }
-    // Before the first step, keep the previous picture as it was.
-    if (step <= 0) {
-        memmove(out, prev, SCEN_ROWS * SCEN_COLS);
-        return;
-    }
-
-    // Give the new weight more of the result as the transition moves forward.
-    for (r = 0; r < SCEN_ROWS; r++)
-        for (c = 0; c < SCEN_COLS; c++) {
-            long long wp = weightOf(prev[r][c]);
-            long long wn = weightOf(next[r][c]);
-            int w = (int)((wp * (steps - step) + wn * step) / steps);
-            out[r][c] = charOf(w);
+    if (img == NULL) return;
+    for (unsigned trial = 0; trial < SCENE_TRIALS; trial++) {
+        scenarioGenerate(sc, seed + trial * 7919u, frame, candidate);
+        int score = scenarioCritic(candidate);    // The score for this picture
+        if (score > bestScore) {
+            bestScore = score;
+            memcpy(img, candidate, sizeof candidate);
         }
+    }
 }
 
-// This prints three frames for an already chosen scene.
+// This blends each pair of shades as one picture fades into the next.
+// Use long long so multiplying a shade by a large step count stays in range.
+void scenarioMorph(const char prev[SCEN_ROWS][SCEN_COLS],
+                   const char next[SCEN_ROWS][SCEN_COLS], int step, int steps,
+                   char out[SCEN_ROWS][SCEN_COLS]) {
+    if (out == NULL || next == NULL) return;
+    if (prev == NULL || steps <= 0 || step >= steps) {
+        memmove(out, next, SCEN_ROWS * sizeof out[0]);
+        return;
+    }
+    if (step <= 0) {
+        memmove(out, prev, SCEN_ROWS * sizeof out[0]);
+        return;
+    }
+
+    // Read both marks first so we can write the result back into either picture.
+    for (int row = 0; row < SCEN_ROWS; row++) {
+        for (int col = 0; col < SCEN_COLS; col++) {
+            long long from = weightOf(prev[row][col]);    // The old shade
+            long long to = weightOf(next[row][col]);      // The new shade
+            int mix = (int)((from * (steps - step) + to * step) / steps);  // The shade to show
+            out[row][col] = sceneInk[mix];
+        }
+    }
+}
+
+// This shows three frames and saves the last picture for the next scene.
 static void renderScenarioVideo(ScenarioMemory *memory, const Scenario3D *sc, unsigned seed) {
-    char target[SCEN_ROWS][SCEN_COLS], frame[SCEN_ROWS][SCEN_COLS];
-    char row[SCEN_COLS + 1], buf[64], title[48];
-    int f, r, c;
+    char target[SCEN_ROWS][SCEN_COLS];    // The best picture for this frame
+    char frame[SCEN_ROWS][SCEN_COLS];     // The picture to show after blending
+    char line[SCEN_COLS + 1];             // One row and its final zero
+    char title[64];                       // The text for a heading
 
     panelTop("AGENTIC SCENARIO VIDEO");
-    snprintf(buf, sizeof buf, "scenario: %s (adaptive pick)", sc->name);
-    panelLine(buf);
-    snprintf(buf, sizeof buf, "%s", sc->voice);
-    panelLine(buf);
-    // The small seed label is just the last three digits of the number used to draw.
-    snprintf(buf, sizeof buf, "seed %u, critic picks best of 3", seed % 1000);
-    panelLine(buf);
+    snprintf(title, sizeof title, "scenario: %s", sc->name);
+    panelLine(title);
+    panelLine(sc->voice);
+    snprintf(title, sizeof title, "seed %u, critic picks best of %d", seed, SCENE_TRIALS);
+    panelLine(title);
+    panelBot();
 
-    // Make a target for each frame and blend it only when an earlier image exists.
-    for (f = 0; f < 3; f++) {
-        scenarioGenerateBest(sc, seed, f, target);
-        if (memory->available)
-            scenarioMorph(memory->image, target, f + 1, 3, frame);
-        else
+    for (int index = 0; index < SCENE_FRAMES; index++) {
+        scenarioGenerateBest(sc, seed, index, target);
+        if (memory->available) {
+            scenarioMorph(memory->image, target, index + 1, SCENE_FRAMES, frame);
+        } else {
             memcpy(frame, target, sizeof frame);
+        }
 
-        snprintf(title, sizeof title, "FRAME %d/3 - %s", f + 1, sc->name);
+        snprintf(title, sizeof title, "FRAME %d/%d - %s", index + 1, SCENE_FRAMES, sc->name);
         panelTop(title);
-        // Copy one row at a time and end it with a zero so the panel can print it as text.
-        for (r = 0; r < SCEN_ROWS; r++) {
-            for (c = 0; c < SCEN_COLS; c++)
-                row[c] = frame[r][c];
-            row[SCEN_COLS] = '\0';
-            panelLine(row);
+        for (int row = 0; row < SCEN_ROWS; row++) {
+            memcpy(line, frame[row], SCEN_COLS);
+            line[SCEN_COLS] = '\0';
+            panelLine(line);
         }
         panelBot();
-        // Save the target rather than the blended frame so the next transition starts from it.
-        memcpy(memory->image, target, sizeof memory->image);
     }
+    memcpy(memory->image, target, sizeof memory->image);
     memory->available = 1;
-    panelLine("every reply becomes a scene; scenes morph, never jump");
-    panelLine("words, turn and prior scene set the frames");
-    panelBot();
 }
 
-// This picks a scene in general chat and uses the whole message to set its seed.
+// This turns a chat message into a scene and shows it to the player.
 void scenarioVideoShow(ScenarioMemory *memory, const char *sentence, unsigned turn) {
-    unsigned seed = hashWord(sentence) + turn * 17u;
+    if (memory == NULL || sentence == NULL) return;
+    unsigned seed = hashWord(sentence) + turn * 17u;   // The message and turn set the seed
     renderScenarioVideo(memory, scenarioForSentence(sentence, seed), seed);
 }
 
-// This draws the selected scene using the keyword that the chat rules already matched.
-void scenarioVideoShowById(ScenarioMemory *memory, int scenarioId, const char *keyword, unsigned turn) {
-    const Scenario3D *scenario = scenarioById(scenarioId);
-    // Stop before drawing if the ID or required input is missing.
-    if (memory == NULL || scenario == NULL || keyword == NULL)
-        return;
-    // For this scene, the same canonical word and turn give the same target picture.
-    renderScenarioVideo(memory, scenario, hashWord(keyword) + turn * 17u);
+// This shows the scene an NPC chose and uses the topic and turn to draw it.
+void scenarioVideoShowById(ScenarioMemory *memory, int scenarioId,
+                           const char *keyword, unsigned turn) {
+    const Scenario3D *scene = scenarioById(scenarioId);    // The scene for this topic
+    if (memory == NULL || scene == NULL || keyword == NULL) return;
+    renderScenarioVideo(memory, scene, hashWord(keyword) + turn * 17u);
 }
+

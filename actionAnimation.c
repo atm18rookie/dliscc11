@@ -1,35 +1,15 @@
-// This chooses the Windows console code or the POSIX terminal code.
-#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(__MSYS__)
-#define ACTION_WIN_CONSOLE 1
-#ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0600
-#endif
 #include <windows.h>
-#include <io.h>
-#include <stddef.h>
-#include <wchar.h>
-#else
-#define ACTION_WIN_CONSOLE 0
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200809L
-#endif
-#include <errno.h>
-#include <sys/ioctl.h>
-#include <time.h>
-#include <unistd.h>
-#endif
 
-#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include "actionAnimation.h"
-#include "gen.h"
-#include "dreamSprite.h"
 
-// This table stores three ASCII frames and three possible captions for each action.
-static const Action3D actions[ACTION_COUNT] = {
+#include "actionAnimation.h"
+#include "dreamSprite.h"
+#include "gen.h"
+
+// Each action number matches its place in this list of pictures and captions.
+static const Action3D actionClips[ACTION_COUNT] = {
     { ACTION_SLASH, "slash",
       { { "@  b",  "@\\ b", "@  b" },
         { "@- b",  "@--b", "@- b" },
@@ -42,11 +22,11 @@ static const Action3D actions[ACTION_COUNT] = {
     { ACTION_STAB, "stab",
       { { "@   b", "@   b", "@   b" },
         { "@-  b", "@-  b", "@-  b" },
-        { "@--*", "@--b", "@--b" } },
+        { "@---*", "@---b", "@---b" } },
       { "a straight line finds the gap.",
         "stab: the shortest path between two points.",
         "thrust, freeze, return." },
-      4, 3 },
+      5, 3 },
 
     { ACTION_STING, "sting",
       { { "b  @", " b @", "b  @" },
@@ -82,7 +62,7 @@ static const Action3D actions[ACTION_COUNT] = {
       { "the shield learns the shape of the room.",
         "guard: stand still and mean it.",
         "the wall borrows your patience." },
-      4, 3 },
+      5, 3 },
 
     { ACTION_FLEE, "flee",
       { { "b  @", "b  @", "b  @" },
@@ -157,420 +137,268 @@ static const Action3D actions[ACTION_COUNT] = {
       12, 3 }
 };
 
-// This returns the action table and writes its number of entries if requested.
+// This gives us the list of actions and tells us how many there are if we ask.
 const Action3D *actionDictionary(int *count) {
-    if (count != NULL) *count = ACTION_COUNT;
-    return actions;
+    if (count != NULL) {
+        *count = ACTION_COUNT;
+    }
+    return actionClips;
 }
 
-// This checks an action number and returns its table entry.
+// This finds an action by number and returns NULL if the number is out of range.
 const Action3D *actionById(int id) {
-    if (id < 0 || id >= ACTION_COUNT) return NULL;
-    return &actions[id];
+    if (id < 0 || id >= ACTION_COUNT) {
+        return NULL;
+    }
+    return &actionClips[id];
 }
 
-// This gives an action a repeatable score using the seed, action number, and turn.
+// This works out how many points to give an action on this turn.
+// The seed gives us the starting score and the input for all three steps.
 int actionLiquidScore(const Action3D *a, unsigned seed, unsigned turn) {
-    int state, input, step;
-    if (a == NULL || a->id < 0 || a->id >= ACTION_COUNT) return -1;
-    // This sets the starting score and uses the action number to choose bits from the seed.
-    state = (int)(seed % 997u);
-    input = (int)(((uint64_t)(uint32_t)seed >> (a->id * 3)) & 1023u);
-    // This mixes 70 percent of the current score with 30 percent of the input three times.
-    for (step = 0; step < 3; step++)
+    if (a == NULL || a->id < 0 || a->id >= ACTION_COUNT) {
+        return -1;
+    }
+
+    int state = (int)(seed % 997u);  // The starting score from 0 to 996
+    int shift = (a->id * 3) % 23;    // Where the ten bits start
+    int input = (int)(((uint32_t)seed >> shift) & 1023u);  // The ten bits for this action
+    unsigned bias = (turn % 17u + (unsigned)a->id * 7u) % 17u;  // The turn bonus
+
+    // Mix 70% of the old score with 30% of the input, then round down.
+    for (int step = 0; step < 3; step++) {
         state = (state * 7 + input * 3) / 10;
-    // This adds a small amount based on the turn and action number.
-    return state + (int)((turn % 17u + (unsigned)a->id * 7u) % 17u);
+    }
+    return state + (int)bias;
 }
 
-// This scores the eight pictures from slash through torch and picks the best one.
+// This picks the action with the highest score from slash up to the last choice.
+// If there is no text to score, it returns -1.
+static int chooseThrough(const char *text, unsigned turn, int last) {
+    if (text == NULL) {
+        return -1;
+    }
+
+    unsigned seed = hashWord(text) + turn * 17u;  // The same seed for each action
+    int bestId = ACTION_SLASH;                    // The best action so far
+    int bestScore = -1;                           // Any real score beats -1
+
+    // Only change the winner for a higher score so the first action wins a tie.
+    for (int id = ACTION_SLASH; id <= last; id++) {
+        int score = actionLiquidScore(&actionClips[id], seed, turn);  // This action's score
+        if (score > bestScore) {
+            bestScore = score;
+            bestId = id;
+        }
+    }
+    return bestId;
+}
+
+// This uses the text and turn to pick one of the eight actions on the map.
 int actionChoose(const char *seedText, unsigned turn) {
-    unsigned seed = hashWord(seedText) + turn * 17u;
-    int bestId = ACTION_SLASH, bestScore = -1, i, sc;
-    for (i = ACTION_SLASH; i <= ACTION_TORCH; i++) {
-        sc = actionLiquidScore(&actions[i], seed, turn);
-        // This keeps the first action if two scores tie.
-        if (sc > bestScore) { bestScore = sc; bestId = i; }
-    }
-    return bestId;
+    return chooseThrough(seedText, turn, ACTION_TORCH);
 }
 
-// This compares the slash and stab pictures and picks the one with the higher score.
+// This compares the scores for slash and stab and picks one for the fight.
 int actionChooseCombat(const char *seedText, unsigned turn) {
-    unsigned seed = hashWord(seedText) + turn * 17u;
-    int bestId = ACTION_SLASH, bestScore = -1, i, sc;
-    for (i = ACTION_SLASH; i <= ACTION_STAB; i++) {
-        sc = actionLiquidScore(&actions[i], seed, turn);
-        if (sc > bestScore) { bestScore = sc; bestId = i; }
-    }
-    return bestId;
+    return chooseThrough(seedText, turn, ACTION_STAB);
 }
 
-// This looks for action keywords in a chat line and chooses a picture.
+// This looks for action words in the sentence and returns -1 if none match.
+// For a word like fight, the turn helps us choose which action to show.
 int actionForSentence(const char *sentence, unsigned turn) {
-    char lower[64];
-    size_t i;
-    if (sentence == NULL) return -1;
-    // This makes a short lowercase copy so capital letters work the same way.
-    for (i = 0; i + 1 < sizeof lower && sentence[i] != '\0'; i++)
-        lower[i] = (char)tolower((unsigned char)sentence[i]);
-    lower[i] = '\0';
+    if (sentence == NULL) {
+        return -1;
+    }
 
-    // This uses the first keyword check that matches.
-    if (strstr(lower, "slash") != NULL) return ACTION_SLASH;
-    if (strstr(lower, "stab") != NULL || strstr(lower, "thrust") != NULL)
+    // Check the action first so that 'charm bee' shows the charm.
+    if (hasWord(sentence, "slash")) {
+        return ACTION_SLASH;
+    }
+    if (hasWord(sentence, "stab") || hasWord(sentence, "thrust")) {
         return ACTION_STAB;
-    if (strstr(lower, "sting") != NULL || strstr(lower, "bee") != NULL)
-        return ACTION_STING;
-    if (strstr(lower, "bite") != NULL || strstr(lower, "goblin") != NULL)
-        return ACTION_BITE;
-    if (strstr(lower, "heal") != NULL || strstr(lower, "chest") != NULL)
-        return ACTION_HEAL;
-    if (strstr(lower, "guard") != NULL || strstr(lower, "block") != NULL)
+    }
+    if (hasWord(sentence, "charm") || hasWord(sentence, "charms")) {
+        return ACTION_CHARM;
+    }
+    if (hasWord(sentence, "spell") || hasWord(sentence, "spells") ||
+        hasWord(sentence, "magic") || hasWord(sentence, "luma") ||
+        hasWord(sentence, "spark") || hasWord(sentence, "cast")) {
+        return ACTION_SPELL;
+    }
+    if (hasWord(sentence, "guard") || hasWord(sentence, "block")) {
         return ACTION_GUARD;
-    if (strstr(lower, "flee") != NULL || strstr(lower, "run") != NULL)
+    }
+    if (hasWord(sentence, "flee") || hasWord(sentence, "run")) {
         return ACTION_FLEE;
-    if (strstr(lower, "torch") != NULL || strstr(lower, "fire") != NULL)
-        return ACTION_TORCH;
-    // This picks slash or stab for a general fight keyword.
-    if (strstr(lower, "attack") != NULL || strstr(lower, "fight") != NULL)
+    }
+    if (hasWord(sentence, "attack") || hasWord(sentence, "fight")) {
         return actionChooseCombat(sentence, turn);
-    // This lets the caller choose a fallback picture when no keyword matches.
+    }
+    if (hasWord(sentence, "torch") || hasWord(sentence, "fire")) {
+        return ACTION_TORCH;
+    }
+    if (hasWord(sentence, "heal") || hasWord(sentence, "health") ||
+        hasWord(sentence, "chest")) {
+        return ACTION_HEAL;
+    }
+    if (hasWord(sentence, "sting") || hasWord(sentence, "bee") ||
+        hasWord(sentence, "bees") || hasWord(sentence, "swarm")) {
+        return ACTION_STING;
+    }
+    if (hasWord(sentence, "bite") || hasWord(sentence, "goblin") ||
+        hasWord(sentence, "goblins")) {
+        return ACTION_BITE;
+    }
+    if (hasWord(sentence, "action") || hasWord(sentence, "animate")) {
+        return actionChoose(sentence, turn);
+    }
     return -1;
 }
 
-// This uses the action number and turn to choose one of the three stored captions.
+// This picks a caption for the action or gives a message if the action is missing.
 const char *actionReply(int id, unsigned turn) {
-    const Action3D *a = actionById(id);
-    unsigned pick;
-    if (a == NULL) return "the action dictionary is empty.";
-    pick = (turn % 3u + (unsigned)a->id * 5u) % 3u;
-    return a->replies[pick];
+    const Action3D *action = actionById(id);  // The action we looked up
+    if (action == NULL) {
+        return "Unknown action.";
+    }
+    unsigned choice = (turn % 3u + (unsigned)id * 5u) % 3u;  // Which caption to use
+    return action->replies[choice];
 }
 
-// This sets the panel sizes and the time between animation frames.
 enum {
-    ACTION_PANEL_WIDTH = 46,
-    FRAME_BORDER_LINES = 4,
-    DIALOGUE_BITMAP_ROWS = 5,
-    DIALOGUE_BITMAP_COLUMNS = 12,
-    FRAME_DELAY_MS = 180
+    FRAME_BORDER_LINES = 3,    // The blank line, title and bottom edge
+    DIALOGUE_BITMAP_ROWS = 5,  // Rows in the picture under the message
+    FRAME_DELAY_MS = 180       // How long each frame stays on screen in milliseconds
 };
 
-// This supplies an empty scene for clips that only need the action picture.
-static const ActionScene emptyScene = {0};
+// This checks if the picture fits and moves back up to draw the next frame.
+// A return value of 0 means we need to print the frames one after another.
+static int positionFrame(long long height, int redraw) {
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);    // Where the game reads input
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);  // Where the game prints the pictures
+    DWORD inputMode;                         // The input settings Windows gives us
+    CONSOLE_SCREEN_BUFFER_INFO screen;       // The window size and cursor position
 
-// This lists the ways the program can display the frames in the terminal.
-typedef enum {
-    PLAYBACK_SEQUENTIAL,
-    PLAYBACK_IN_PLACE,
-    PLAYBACK_ALTERNATE_SCREEN
-} PlaybackMode;
+    // Only move the cursor if we have a console with room for the whole picture.
+    if (!GetConsoleMode(input, &inputMode) || !GetConsoleScreenBufferInfo(output, &screen)) {
+        return 0;
+    }
+    int columns = screen.srWindow.Right - screen.srWindow.Left + 1;  // Columns we can see
+    int rows = screen.srWindow.Bottom - screen.srWindow.Top + 1;     // Rows we can see
+    if (columns <= PANEL_WIDTH || rows <= height) {
+        return 0;
+    }
+    if (!redraw) {
+        return 1;
+    }
+    if (screen.dwCursorPosition.Y < height) {
+        return 0;
+    }
 
-// This stores the playback choice and any Windows console settings to restore.
-typedef struct {
-    PlaybackMode mode;
-#if ACTION_WIN_CONSOLE
-    HANDLE output;
-    DWORD oldMode;
-    int restoreMode;
-#endif
-} PlaybackTerminal;
-
-// This checks that both the speaker and the spoken line are available.
-static int sceneHasDialogue(const ActionScene *scene) {
-    return scene->speaker != NULL && scene->line != NULL;
+    // Start at the left edge of the first row of the old picture.
+    COORD start = {0, (SHORT)(screen.dwCursorPosition.Y - height)};
+    return SetConsoleCursorPosition(output, start) != 0;
 }
 
-// This counts the terminal rows a frame needs, including the optional dialogue and status.
-static int frameLineCount(const Action3D *action, const ActionScene *scene) {
-    return action->height + FRAME_BORDER_LINES + (scene->health != NULL) +
-           (scene->items != NULL) + (sceneHasDialogue(scene) ? 1 + DIALOGUE_BITMAP_ROWS : 0);
-}
+// This draws one frame with any message, health bar and items for the scene.
+static void renderFrame(const Action3D *action, int frame, const ActionScene *scene,
+                        const char *dialogue) {
+    char title[PANEL_WIDTH];  // The frame number and action name
+    char line[PANEL_WIDTH];   // One row of the picture with space on the left
 
-// This checks whether the terminal has room for a full frame.
-static int screenFits(int columns, int rows, int frameLines) {
-    return columns > ACTION_PANEL_WIDTH && rows > frameLines;
-}
+    snprintf(title, sizeof title, "FRAME %d/3 - %s", frame + 1, action->name);
+    panelTop(title);
 
-// This checks the TERM setting before trying to use terminal controls.
-static int hasTerminalType(void) {
-    const char *term = getenv("TERM");
-    return term != NULL && term[0] != '\0' && strcmp(term, "dumb") != 0 &&
-           strcmp(term, "unknown") != 0 && strcmp(term, "vt52") != 0;
-}
-
-#if ACTION_WIN_CONSOLE
-// This finds the shared name of an MSYS2 or Cygwin terminal pipe.
-static int terminalPipeName(HANDLE pipe, const wchar_t *direction, wchar_t name[256]) {
-    union {
-        FILE_NAME_INFO info;
-        unsigned char bytes[1024];
-    } fileName;
-    size_t length;
-    wchar_t *pty, *suffix;
-
-    // This reads the name only if the handle belongs to a pipe.
-    if (GetFileType(pipe) != FILE_TYPE_PIPE ||
-        !GetFileInformationByHandleEx(pipe, FileNameInfo, &fileName, sizeof fileName))
-        return 0;
-    length = fileName.info.FileNameLength;
-    if (length >= 256 * sizeof *name || length % sizeof *name != 0)
-        return 0;
-    memcpy(name, fileName.bytes + offsetof(FILE_NAME_INFO, FileName), length);
-    name[length / sizeof *name] = L'\0';
-
-    if (wcsncmp(name, L"\\msys-", 6) != 0 && wcsncmp(name, L"\\cygwin-", 8) != 0)
-        return 0;
-    pty = wcsstr(name, L"-pty");
-    if (pty == NULL)
-        return 0;
-    // This checks the pipe direction and removes it so the two pipe names can match.
-    suffix = wcschr(pty + 4, L'-');
-    if (suffix == NULL || wcscmp(suffix, direction) != 0)
-        return 0;
-    *suffix = L'\0';
-    return 1;
-}
-
-// This reads a positive terminal size from an environment variable.
-static int terminalDimension(const char *name) {
-    const char *text = getenv(name);
-    char *end;
-    long value;
-    if (text == NULL || text[0] == '\0')
-        return 0;
-    value = strtol(text, &end, 10);
-    return *end == '\0' && value > 0 && value <= 32767 ? (int)value : 0;
-}
-#endif
-
-// This chooses a way to show the frames based on the current terminal.
-static PlaybackTerminal preparePlayback(int frameLines) {
-    // This starts with the option that prints the frames one after another.
-    PlaybackTerminal terminal = {0};
-#if ACTION_WIN_CONSOLE
-    int inputFile = _fileno(stdin);
-    int outputFile = _fileno(stdout);
-    HANDLE input, output;
-    DWORD inputMode, outputMode;
-    if (inputFile < 0 || outputFile < 0 ||
-        (getenv("TERM") != NULL && !hasTerminalType()))
-        return terminal;
-    input = (HANDLE)_get_osfhandle(inputFile);
-    output = (HANDLE)_get_osfhandle(outputFile);
-
-    // This prepares a Windows console for drawing each frame in the same place.
-    if (GetConsoleMode(output, &outputMode)) {
-        CONSOLE_SCREEN_BUFFER_INFO screen;
-        DWORD desired = outputMode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-        if (GetConsoleMode(input, &inputMode) && GetConsoleScreenBufferInfo(output, &screen) &&
-            screenFits(screen.srWindow.Right - screen.srWindow.Left + 1,
-                       screen.srWindow.Bottom - screen.srWindow.Top + 1, frameLines) &&
-            (desired == outputMode || SetConsoleMode(output, desired))) {
-            terminal.output = output;
-            terminal.oldMode = outputMode;
-            terminal.restoreMode = desired != outputMode;
-            terminal.mode = PLAYBACK_IN_PLACE;
+    // Change a copy of the row so the next fight can still show a bee.
+    for (int row = 0; row < action->height; row++) {
+        snprintf(line, sizeof line, "       %s", action->frames[frame][row]);
+        if (scene->opponent != '\0') {
+            // Look for the bee's letter before drawing the other opponent.
+            for (char *pixel = line; *pixel != '\0'; pixel++) {
+                if (*pixel == 'b') {
+                    *pixel = scene->opponent;
+                }
+            }
         }
-    // This checks for input and output pipes from the same terminal.
-    } else if (hasTerminalType()) {
-        int columns = terminalDimension("COLUMNS");
-        int rows = terminalDimension("LINES");
-        wchar_t inputName[256], outputName[256];
-        if ((columns == 0 || columns > ACTION_PANEL_WIDTH) &&
-            (rows == 0 || rows > frameLines) &&
-            terminalPipeName(input, L"-from-master", inputName) &&
-            terminalPipeName(output, L"-to-master", outputName) &&
-            wcscmp(inputName, outputName) == 0) {
-            // This uses a separate screen when the pipe terminal has no known size.
-            terminal.mode = columns > 0 && rows > 0
-                            ? PLAYBACK_IN_PLACE : PLAYBACK_ALTERNATE_SCREEN;
+        panelLine(line);
+    }
+    if (dialogue[0] != '\0') {
+        char bitmap[DIALOGUE_BITMAP_ROWS][12];  // Eleven marks and an ending zero on each row
+        panelLine(dialogue);
+        wordBitmapFrame(scene->line, frame, bitmap);
+
+        // Leave the same space on the left as in the action picture.
+        for (int row = 0; row < DIALOGUE_BITMAP_ROWS; row++) {
+            snprintf(line, sizeof line, "       %.11s", bitmap[row]);
+            panelLine(line);
         }
     }
-#else
-    int input = fileno(stdin);
-    int output = fileno(stdout);
-    struct winsize screen;
-    // This uses in-place playback when both streams are terminals and the frame fits.
-    if (isatty(input) && isatty(output) && hasTerminalType() &&
-        ioctl(output, TIOCGWINSZ, &screen) == 0 &&
-        screenFits(screen.ws_col, screen.ws_row, frameLines))
-        terminal.mode = PLAYBACK_IN_PLACE;
-#endif
-    return terminal;
-}
-
-// This pauses for 180 milliseconds so the current picture stays visible.
-static void pauseFrame(void) {
-#if ACTION_WIN_CONSOLE
-    Sleep(FRAME_DELAY_MS);
-#else
-    struct timespec delay = {0, FRAME_DELAY_MS * 1000000L};
-    // This finishes the remaining wait if a signal interrupts it.
-    while (nanosleep(&delay, &delay) == -1 && errno == EINTR) {
+    if (scene->health != NULL) {
+        panelLine(scene->health);
     }
-#endif
-}
-
-// This moves the cursor back up so the next picture can replace the previous one.
-static int rewindFrame(const PlaybackTerminal *terminal, int frameLines) {
-#if ACTION_WIN_CONSOLE
-    if (terminal->output != NULL) {
-        CONSOLE_SCREEN_BUFFER_INFO screen;
-        COORD position;
-        if (!GetConsoleScreenBufferInfo(terminal->output, &screen) ||
-            !screenFits(screen.srWindow.Right - screen.srWindow.Left + 1,
-                        screen.srWindow.Bottom - screen.srWindow.Top + 1, frameLines) ||
-            screen.dwCursorPosition.Y < frameLines)
-            return 0;
-        position.X = 0;
-        position.Y = (SHORT)(screen.dwCursorPosition.Y - frameLines);
-        return SetConsoleCursorPosition(terminal->output, position) != 0;
+    if (scene->items != NULL) {
+        panelLine(scene->items);
     }
-#else
-    struct winsize screen;
-    (void)terminal;
-    if (ioctl(fileno(stdout), TIOCGWINSZ, &screen) != 0 ||
-        !screenFits(screen.ws_col, screen.ws_row, frameLines))
-        return 0;
-#endif
-    return printf("\033[%dA\r", frameLines) >= 0;
+    panelBot();
 }
 
-// This prints the clip title and its caption before the numbered frames.
-static void renderActionHeader(const Action3D *a, unsigned turn, const ActionScene *scene) {
-    char title[46];
-    if (a == NULL) {
+// This shows the action and its caption for the current turn.
+// If the console has room, each moving frame can replace the one before it.
+static void renderAction(int id, unsigned turn, const ActionScene *scene, int animate) {
+    const Action3D *action = actionById(id);  // The pictures for this action
+    const ActionScene empty = {0};            // A scene with no extra text or opponent
+    char title[PANEL_WIDTH];                  // The name above the caption
+    char dialogue[96] = "";                   // The speaker's name and words
+    long long height;                         // Room for all the rows, even when text wraps
+
+    if (action == NULL) {
         panelTop("ACTION ANIMATION");
-        panelLine("no such action template.");
+        panelLine("Unknown action.");
         panelBot();
         return;
     }
-    // This adds a conversation heading when the clip includes a spoken line.
-    if (sceneHasDialogue(scene)) {
+    if (scene == NULL) {
+        scene = &empty;
+    }
+
+    height = action->height + FRAME_BORDER_LINES;
+    if (scene->speaker != NULL && scene->line != NULL) {
+        snprintf(dialogue, sizeof dialogue, "%s: %s", scene->speaker, scene->line);
+        height += panelLineCount(dialogue) + DIALOGUE_BITMAP_ROWS;
         panelTop("CONVERSATION VIDEO");
         panelBot();
     }
-    snprintf(title, sizeof title, "ACTION ANIMATION - %s", a->name);
+    height += panelLineCount(scene->health);
+    height += panelLineCount(scene->items);
+
+    snprintf(title, sizeof title, "ACTION ANIMATION - %s", action->name);
     panelTop(title);
-    panelLine(actionReply(a->id, turn));
-    panelLine("deterministic liquid-inspired template");
+    panelLine(actionReply(id, turn));
     panelBot();
-}
 
-// This prints the speaker's words and draws their bitmap for the current frame.
-static void renderFrameDialogue(const ActionScene *scene, int frame) {
-    char bitmap[DIALOGUE_BITMAP_ROWS][DIALOGUE_BITMAP_COLUMNS];
-    char text[96];
-    int row;
-    snprintf(text, sizeof text, "%s: %s", scene->speaker, scene->line);
-    panelLine(text);
-    wordBitmapFrame(scene->line, frame, bitmap);
-    for (row = 0; row < DIALOGUE_BITMAP_ROWS; row++) {
-        snprintf(text, sizeof text, "       %.11s", bitmap[row]);
-        panelLine(text);
-    }
-}
-
-// This draws one complete frame with its picture, dialogue, and status.
-static void renderActionFrame(const Action3D *a, int frame, const ActionScene *scene) {
-    char title[46], buf[96];
-    int row;
-    snprintf(title, sizeof title, "FRAME %d/3 - %s", frame + 1, a->name);
-    panelTop(title);
-    for (row = 0; row < a->height; row++) {
-        char *pixel;
-        snprintf(buf, sizeof buf, "       %s", a->frames[frame][row]);
-        // This lets the action art show a different opponent in place of the bee symbol.
-        if (scene->opponent != '\0')
-            for (pixel = buf; *pixel != '\0'; pixel++)
-                if (*pixel == 'b')
-                    *pixel = scene->opponent;
-        panelLine(buf);
-    }
-    if (sceneHasDialogue(scene))
-        renderFrameDialogue(scene, frame);
-    if (scene->health != NULL)
-        panelLine(scene->health);
-    if (scene->items != NULL)
-        panelLine(scene->items);
-    panelLine("frame = time step; pixels = action");
-    panelBot();
-}
-
-// This draws the three frames using the playback option chosen for the terminal.
-static void renderAction(const Action3D *a, unsigned turn, PlaybackTerminal terminal,
-                         const ActionScene *scene) {
-    int f, frameLines;
-    renderActionHeader(a, turn, scene);
-    if (a == NULL)
-        return;
-
-    frameLines = frameLineCount(a, scene);
-    for (f = 0; f < 3; f++) {
-        // This waits before clearing the screen or moving back to the previous frame.
-        if (terminal.mode != PLAYBACK_SEQUENTIAL && f > 0) {
-            pauseFrame();
-            if (terminal.mode == PLAYBACK_ALTERNATE_SCREEN) {
-                fputs("\033[H\033[2J", stdout);
-                renderActionHeader(a, turn, scene);
-            } else if (!rewindFrame(&terminal, frameLines)) {
-                // This prints the rest in order if the cursor cannot move back.
-                terminal.mode = PLAYBACK_SEQUENTIAL;
-            }
+    // Check again before each frame in case the player resized the window.
+    for (int frame = 0; frame < 3; frame++) {
+        if (animate) {
+            animate = positionFrame(height, frame != 0);
         }
-        renderActionFrame(a, f, scene);
-        if (terminal.mode != PLAYBACK_SEQUENTIAL && fflush(stdout) == EOF)
-            return;
+        renderFrame(action, frame, scene, dialogue);
+        if (animate) {
+            if (fflush(stdout) == EOF) {
+                return;
+            }
+            Sleep(FRAME_DELAY_MS);
+        }
     }
-    if (terminal.mode != PLAYBACK_SEQUENTIAL)
-        pauseFrame();
 }
 
-// This prints the three frames of a plain action one after another.
+// This prints all three pictures in order without pausing between them.
 void actionShow(int id, unsigned turn) {
-    const PlaybackTerminal terminal = {0};
-    renderAction(actionById(id), turn, terminal, &emptyScene);
+    renderAction(id, turn, NULL, 0);
 }
 
-// This prints a strike picture with a goblin as the opponent.
-void actionShowGoblinStrike(int id, unsigned turn) {
-    const PlaybackTerminal terminal = {0};
-    const ActionScene scene = {.opponent = id == ACTION_SLASH || id == ACTION_STAB ? 'g' : '\0'};
-    renderAction(actionById(id), turn, terminal, &scene);
-}
-
-// This plays an action with the health and item information supplied by the caller.
-void actionPlay(int id, unsigned turn, const char *health, const char *items) {
-    const ActionScene scene = {.health = health, .items = items};
-    actionPlayScene(id, turn, &scene);
-}
-
-// This plays an action with the dialogue and status information in the scene.
+// This plays the action with the words and details for the current scene.
 void actionPlayScene(int id, unsigned turn, const ActionScene *scene) {
-    const Action3D *action = actionById(id);
-    PlaybackTerminal terminal = {0};
-    if (scene == NULL)
-        scene = &emptyScene;
-    if (action != NULL)
-        terminal = preparePlayback(frameLineCount(action, scene));
-    // This opens a separate terminal screen when the selected playback mode needs it.
-    if (terminal.mode == PLAYBACK_ALTERNATE_SCREEN) {
-        fflush(stdout);
-        fputs("\033[?1049h\033[H\033[2J", stdout);
-    }
-    renderAction(action, turn, terminal, scene);
-    // This restores the main screen and leaves the final frame visible there.
-    if (terminal.mode == PLAYBACK_ALTERNATE_SCREEN) {
-        fputs("\033[?1049l", stdout);
-        renderActionHeader(action, turn, scene);
-        renderActionFrame(action, 2, scene);
-        fflush(stdout);
-    }
-#if ACTION_WIN_CONSOLE
-    // This restores the Windows console mode if playback changed it.
-    if (terminal.restoreMode)
-        SetConsoleMode(terminal.output, terminal.oldMode);
-#endif
+    renderAction(id, turn, scene, 1);
 }
+

@@ -1,71 +1,68 @@
 #ifndef ACTIONANIMATION_H
-#define ACTIONANIMATION_H
+#define ACTIONANIMATION_H  // Read these action types only once
 
-// This gives each action picture a number for use in the action table.
-#define ACTION_SLASH 0
-#define ACTION_STAB  1
-#define ACTION_STING 2
-#define ACTION_BITE  3
-#define ACTION_HEAL  4
-#define ACTION_GUARD 5
-#define ACTION_FLEE  6
-#define ACTION_TORCH 7
-#define ACTION_BEE_ENCOUNTER 8
-#define ACTION_BEE_TALK 9
-#define ACTION_GOBLIN_ENCOUNTER 10
-#define ACTION_GOBLIN_TALK 11
-#define ACTION_CHARM 12
-#define ACTION_SPELL 13
-#define ACTION_COUNT 14
+// The first eight numbers also tell us which picture to show on an action tile.
+#define ACTION_SLASH             0  // The player swings
+#define ACTION_STAB              1  // The player lunges
+#define ACTION_STING             2  // A bee stings the player
+#define ACTION_BITE              3  // A goblin bites the player
+#define ACTION_HEAL              4  // The chest gives back health
+#define ACTION_GUARD             5  // A shield appears
+#define ACTION_FLEE              6  // The escape scene
+#define ACTION_TORCH             7  // The torch lights up
+#define ACTION_BEE_ENCOUNTER     8  // A bee comes closer
+#define ACTION_BEE_TALK          9  // A bee talks
+#define ACTION_GOBLIN_ENCOUNTER 10  // A goblin comes closer
+#define ACTION_GOBLIN_TALK      11  // A goblin talks
+#define ACTION_CHARM            12  // A heart moves across the screen
+#define ACTION_SPELL            13  // A spark moves across the screen
+#define ACTION_COUNT            14  // How many actions the game can show
 
-// This stores the artwork and captions for one action.
+// This structure keeps the pictures and captions for one action together.
 typedef struct Action3D {
-    int id;
-    const char *name;
-    // This stores three frames with three rows of text in each frame.
-    const char *frames[3][3];
-    // This stores three possible captions for the clip.
-    const char *replies[3];
-    int width, height;
+    int id;                   // The action's number in the list
+    const char *name;         // The action name shown on screen
+    const char *frames[3][3]; // Three frames with three rows each
+    const char *replies[3];   // Three captions to choose from
+    int width;                // How many characters fit across the picture
+    int height;               // How many rows each frame has
 } Action3D;
 
-// This stores the extra text and opponent for a particular clip.
+// This structure holds the extra details that can change from one scene to the next.
 typedef struct ActionScene {
-    // This holds the speaker's name and words when there is dialogue.
-    const char *speaker;
-    const char *line;
-    // This holds the health and item lines to show with the picture.
-    const char *health;
-    const char *items;
-    // This holds the character to draw for the opponent.
-    char opponent;
+    const char *speaker; // Who is speaking
+    const char *line;    // The words used to make the moving picture
+    const char *health;  // The player's health bar, if shown
+    const char *items;   // The chest and torch details, if shown
+    char opponent;       // Which letter replaces 'b', or zero to keep it
 } ActionScene;
 
-// This returns the action table and its size if requested.
+// Get the list of actions and its size if needed.
 const Action3D *actionDictionary(int *count);
-// This finds an action by number after checking its range.
+
+// Find an action by number, or return NULL if it is missing.
 const Action3D *actionById(int id);
-// This works out a repeatable score from the action, seed, and turn.
-int  actionLiquidScore(const Action3D *a, unsigned seed, unsigned turn);
 
-// This chooses the highest-scoring action from slash through torch.
-int  actionChoose(const char *seedText, unsigned turn);
+// Score one action for this seed and turn, or return -1 for a bad action.
+int actionLiquidScore(const Action3D *a, unsigned seed, unsigned turn);
 
-// This chooses either the slash or stab picture.
-int  actionChooseCombat(const char *seedText, unsigned turn);
+// Pick a map action using the text and turn, or return -1 for missing text.
+int actionChoose(const char *seedText, unsigned turn);
 
-// This picks an action picture from the keywords in a line of text.
-int  actionForSentence(const char *sentence, unsigned turn);
+// Choose slash or stab for this turn, or return -1 for missing text.
+int actionChooseCombat(const char *seedText, unsigned turn);
 
-// This chooses a stored caption for the action and turn.
+// Find an action in a sentence, or return -1 if no words match.
+int actionForSentence(const char *sentence, unsigned turn);
+
+// Get the caption for this action and turn.
 const char *actionReply(int id, unsigned turn);
-// This prints a plain action as three pictures in order.
+
+// Print the three pictures for an action in order.
 void actionShow(int id, unsigned turn);
-// This prints a strike with a goblin shown in the picture.
-void actionShowGoblinStrike(int id, unsigned turn);
-// This plays an action with health and item information.
-void actionPlay(int id, unsigned turn, const char *health, const char *items);
-// This plays an action with the dialogue and status information in the scene.
+
+// Play the action with any extra details from the scene.
 void actionPlayScene(int id, unsigned turn, const ActionScene *scene);
 
 #endif
+

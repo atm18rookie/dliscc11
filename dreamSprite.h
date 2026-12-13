@@ -1,80 +1,91 @@
 #ifndef DREAMSPRITE_H
-#define DREAMSPRITE_H
+#define DREAMSPRITE_H  // Read the star and chat types only once
 
 #include <stddef.h>
 #include "canvasCode.h"
 
-// The replay keeps the six most recent chat lines.
-#define CHAT_RECENT_MAX 6
-// A speaker name can use seven characters plus the ending zero.
-#define CHAT_WHO_CAPACITY 8
-// A replay line can use 71 characters plus the ending zero.
-#define CHAT_TEXT_CAPACITY 72
+#define CHAT_RECENT_MAX 6      // How many messages we keep for replay
+#define CHAT_WHO_CAPACITY 8    // Room for a name and its ending zero
+#define CHAT_TEXT_CAPACITY 72  // Room for a message and its ending zero
+#define PANEL_WIDTH 46         // The width of the panel including both edges
 
-// This stores the art, position, and movement of one falling star.
+// This structure stores a falling star's pictures, position and speed.
 typedef struct Sprite {
-    // Three frames each have three rows of five marks and a string ending.
-    char frames[3][3][6];
-
-    // These are the current map column and row of the star.
-    int x, y;
-    // Positive vertical speed moves the star down.
-    int vy;
-    // This is the frame index currently shown.
-    int frame;
-    // This is the score of the chosen shape.
-    int quality;
+    char frames[3][3][6]; // Three frames with five marks and a zero per row
+    int x;                // The star's column on the map
+    int y;                // The star's row on the map
+    int vy;               // Spaces per turn, positive when moving down
+    int frame;            // Which picture to show, from 0 to 2
+    int quality;          // How well the chosen shape scored
 } Sprite;
 
-// This stores a short conversation that can be replayed or saved.
+// This structure keeps each name and message at the same place in both lists.
 typedef struct ChatState {
-    // Each name matches the message at the same index.
-    char who[CHAT_RECENT_MAX][CHAT_WHO_CAPACITY];
-    char text[CHAT_RECENT_MAX][CHAT_TEXT_CAPACITY];
-    // This counts the occupied replay slots.
-    size_t count;
+    char who[CHAT_RECENT_MAX][CHAT_WHO_CAPACITY];    // Who said each line
+    char text[CHAT_RECENT_MAX][CHAT_TEXT_CAPACITY];  // What each speaker said
+    size_t count;                                   // How many lines we have kept
 } ChatState;
 
-// This picks the star art and sets its starting position.
+// Start a star in column x and use the seed to choose its shape.
 void spriteInit(Sprite *s, unsigned seed, int x);
-// This fills one possible star shape from the seed.
+
+// Draw both sides of a star from the same seed.
 void genSprite(unsigned seed, char rows[3][6]);
-// This scores a possible star shape.
-int  criticScore(const char rows[3][6]);
-// This moves the star and selects its next animation frame.
+
+// Score a star's shape, or return -1 if the picture is missing.
+int criticScore(const char rows[3][6]);
+
+// Move the star and change its picture for the next turn.
 void spritePhysics(Sprite *s);
-// This draws the star using its distance from the player.
+
+// Draw the star in more detail when the player is close.
 void stampSprite(char grid[ROWS][COLS], const Sprite *s, int px, int py);
-// This gives the general chatbot's reply to a sentence.
+
+// Find an answer for the sentence or suggest a word to try.
 const char *chatBot(const char *sentence);
-// This finds the best matching general-chat topic.
-int  chatBotTopic(const char *sentence);
-// This prints a small shaded picture from the sentence.
+
+// Find the best topic for the sentence, or return -1 if none match.
+int chatBotTopic(const char *sentence);
+
+// Print a shaded picture made from the player's words.
 void dreamPicture(const char *sentence);
-// This shows the general chatbot's reply, topic scores, and pictures.
+
+// Show the reply, word scores and pictures for a sentence.
 void chatBotShow(const char *sentence);
 
-// This fills a five-row picture from the sentence.
+// Make a picture with five rows and eleven columns from a sentence.
 void wordBitmap(const char *sentence, char rows[5][12]);
-// This fills one numbered frame of the sentence picture.
+
+// Draw one frame of the moving picture for a sentence.
 void wordBitmapFrame(const char *sentence, int frame, char rows[5][12]);
-// This names the shape chosen for the sentence.
+
+// Get the name of the shape that goes with the sentence.
 const char *wordBitmapName(const char *sentence);
-// This displays the sentence picture in a panel.
+
+// Show the shape and its name together.
 void wordBitmapShow(const char *sentence);
-// This displays the conversation stored in memory.
-void chatVideoShow(const ChatState *chat);
 
-// This prints the title and top edge of a terminal panel.
-void panelTop(const char *title);
-// This puts one line of text inside the panel.
-void panelLine(const char *text);
-// This closes the panel with a bottom edge.
-void panelBot(void);
-
-// This adds a line to the chat file and to the recent replay.
+// Add a name and message, dropping the oldest line if the list is full.
+// Shorten long entries and skip empty or invalid ones.
 void chatLogLine(ChatState *chat, const char *who, const char *text);
-// This prints the messages currently retained for replay.
+
+// Print the recent chat from the oldest line to the newest.
 void chatShowRecent(const ChatState *chat);
 
+// Show three pictures for each line in the chat.
+void chatVideoShow(const ChatState *chat);
+
+// Fit the title in the middle of the top border.
+void panelTop(const char *title);
+
+// Print the message inside the panel and wrap long lines.
+void panelLine(const char *text);
+
+// Count the rows needed for a message, including one for an empty line.
+int panelLineCount(const char *text);
+
+// Draw the bottom border of the panel.
+void panelBot(void);
+
 #endif
+

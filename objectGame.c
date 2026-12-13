@@ -1,220 +1,176 @@
-#include <ctype.h>
 #include <string.h>
+
 #include "objectGame.h"
 #include "actionAnimation.h"
 #include "gen.h"
 
-// This sets up the chest, torch, goblins, and decorative action molds.
+// Keep the objects in this order because saved games use their positions in the list.
+// Each row stores one object's picture, location and effect on the player.
+static const Dictionary3D startingObjects[] = {
+    {"chest",      {"##", "##"}, 2, 2,  6, 3, "heal",   20,           1, 0},
+    {"goblin",     {"gg", "gg"}, 2, 2, 20, 6, "bite",   10,           1, GOBLIN_MAX_HEALTH},
+    {"torch",      {"t"},        1, 1, 30, 8, "torch",   0,            1, 0},
+    {"goblin",     {"gg", "gg"}, 2, 2, 12, 9, "bite",   10,           1, GOBLIN_MAX_HEALTH},
+
+    // These spaces play an animation once. Only the small t gives the player a torch.
+    {"slash-mold", {"/>", "//"}, 2, 2,  3, 8, "action", ACTION_SLASH, 1, 0},
+    {"stab-mold",  {"->", "--"}, 2, 2, 34, 9, "action", ACTION_STAB,  1, 0},
+    {"sting-mold", {"~*", "*~"}, 2, 2, 24, 3, "action", ACTION_STING, 1, 0},
+    {"bite-mold",  {"vv", "vv"}, 2, 2, 14, 4, "action", ACTION_BITE,  1, 0},
+    {"heal-mold",  {"++", "++"}, 2, 2, 34, 4, "action", ACTION_HEAL,  1, 0},
+    {"guard-mold", {"[]", "[]"}, 2, 2,  9, 8, "action", ACTION_GUARD, 1, 0},
+    {"flee-mold",  {"<-", "<-"}, 2, 2, 27, 9, "action", ACTION_FLEE,  1, 0},
+    {"torch-mold", {"^*", "**"}, 2, 2, 15, 3, "action", ACTION_TORCH, 1, 0}
+};
+
+// Check that the dictionary has room for exactly this many objects.
+_Static_assert(sizeof startingObjects / sizeof startingObjects[0] == DICT_MAX,
+               "Update DICT_MAX when changing the object catalog");
+
+// This copies the starting objects into the new game's dictionary.
+// If there is no dictionary to fill, the number copied is zero.
 void initDictionary(Dictionary3D dict[], int *count) {
-    int i = 0;
-    int index;
-
-    // The chest heals the player, and the goblins each get their own record.
-    strcpy(dict[i].word, "chest");
-    dict[i].stamp[0] = "##"; dict[i].stamp[1] = "##"; dict[i].stamp[2] = "";
-
-    dict[i].width = 2; dict[i].height = 2;
-    dict[i].layer = 0; dict[i].x = 6; dict[i].y = 3;
-    strcpy(dict[i].relation, "heal");
-    dict[i].effect = 20; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "goblin");
-    dict[i].stamp[0] = "gg"; dict[i].stamp[1] = "gg"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2;
-    dict[i].layer = 0; dict[i].x = 20; dict[i].y = 6;
-    strcpy(dict[i].relation, "bite");
-    dict[i].effect = 10; dict[i].alive = 1; i++;
-
-    // The collectible torch takes up a single tile.
-    strcpy(dict[i].word, "torch");
-    dict[i].stamp[0] = "t"; dict[i].stamp[1] = ""; dict[i].stamp[2] = "";
-    dict[i].width = 1; dict[i].height = 1;
-    dict[i].layer = 0; dict[i].x = 30; dict[i].y = 8;
-    strcpy(dict[i].relation, "torch");
-    dict[i].effect = 0; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "goblin");
-    dict[i].stamp[0] = "gg"; dict[i].stamp[1] = "gg"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2;
-    dict[i].layer = 1; dict[i].x = 12; dict[i].y = 9;
-    strcpy(dict[i].relation, "bite");
-    dict[i].effect = 10; dict[i].alive = 1; i++;
-
-    // These eight molds use their effects to store animation IDs.
-    strcpy(dict[i].word, "slash-mold");
-    dict[i].stamp[0] = "/>"; dict[i].stamp[1] = "//"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 3; dict[i].y = 8; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_SLASH; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "stab-mold");
-    dict[i].stamp[0] = "->"; dict[i].stamp[1] = "--"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 34; dict[i].y = 9; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_STAB; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "sting-mold");
-    dict[i].stamp[0] = "~*"; dict[i].stamp[1] = "*~"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 24; dict[i].y = 3; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_STING; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "bite-mold");
-    dict[i].stamp[0] = "vv"; dict[i].stamp[1] = "vv"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 14; dict[i].y = 4; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_BITE; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "heal-mold");
-    dict[i].stamp[0] = "++"; dict[i].stamp[1] = "++"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 34; dict[i].y = 4; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_HEAL; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "guard-mold");
-    dict[i].stamp[0] = "[]"; dict[i].stamp[1] = "[]"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 9; dict[i].y = 8; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_GUARD; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "flee-mold");
-    dict[i].stamp[0] = "<-"; dict[i].stamp[1] = "<-"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 27; dict[i].y = 9; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_FLEE; dict[i].alive = 1; i++;
-
-    strcpy(dict[i].word, "torch-mold");
-    dict[i].stamp[0] = "^*"; dict[i].stamp[1] = "**"; dict[i].stamp[2] = "";
-    dict[i].width = 2; dict[i].height = 2; dict[i].layer = 1;
-    dict[i].x = 15; dict[i].y = 3; strcpy(dict[i].relation, "action");
-    dict[i].effect = ACTION_TORCH; dict[i].alive = 1; i++;
-
-    // Only the goblins start with health, even though all objects have an encounter flag.
-    for (index = 0; index < i; index++)
-        dict[index].health = objectIsGoblin(&dict[index]) ? GOBLIN_MAX_HEALTH : 0;
-    *count = i;
-}
-
-// This checks whether the object has the goblin bite relation.
-int objectIsGoblin(const Dictionary3D *obj) {
-    return obj != NULL && strcmp(obj->relation, "bite") == 0;
-}
-
-// This finds a complete reply word with no letter or digit next to it.
-static int hasReplyWord(const char *text, const char *word) {
-    size_t length = strlen(word);
-    const char *match = strstr(text, word);
-
-    while (match != NULL) {
-        if ((match == text || !isalnum((unsigned char)match[-1])) &&
-            !isalnum((unsigned char)match[length]))
-            return 1;
-        match = strstr(match + 1, word);
+    if (dict != NULL) {
+        memcpy(dict, startingObjects, sizeof startingObjects);
     }
-    return 0;
+    if (count != NULL) {
+        *count = dict == NULL ? 0 : DICT_MAX;
+    }
 }
 
-// This chooses a goblin reply using the message, wounds, and torch flag.
+// This returns 1 for a goblin. The bite animation has its own entry.
+int objectIsGoblin(const Dictionary3D *object) {
+    return object != NULL && strcmp(object->relation, "bite") == 0;
+}
+
+// This chooses a reply using the message, the goblin's health and the player's torch.
+// The goblin greets the player before the player types a message.
 const char *goblinReply(const Dictionary3D *goblin, const char *message, int hasTorch) {
-    char lower[COMMAND_LINE_SIZE];
-    const char *greeting = "Hello. Mind my corner.";
-    size_t i;
-    int wounded;
-
-    if (!objectIsGoblin(goblin) || goblin->health <= 0)
+    if (!objectIsGoblin(goblin) || goblin->health <= 0) {
         return "There's no reply.";
-    wounded = goblin->health < GOBLIN_MAX_HEALTH;
-    // A carried torch changes the greeting, with a different line if the goblin is wounded.
-    if (hasTorch)
+    }
+
+    int wounded = goblin->health < GOBLIN_MAX_HEALTH;  // 1 means this goblin has lost health
+    const char *greeting = "Hello. Mind my corner.";   // What a healthy goblin says at first
+    if (hasTorch) {
         greeting = wounded ? "I'm hurt. Keep that flame back." : "Keep that flame back.";
-    else if (wounded)
+    } else if (wounded) {
         greeting = "Easy. My wounds still sting.";
-    if (message == NULL) return greeting;
-
-    // Make a lowercase copy before checking the reply words in order.
-    for (i = 0; i + 1 < sizeof lower && message[i] != '\0'; i++)
-        lower[i] = (char)tolower((unsigned char)message[i]);
-    lower[i] = '\0';
-
-    if (hasReplyWord(lower, "torch") || hasReplyWord(lower, "fire"))
-        return hasTorch ? "Lower the torch, please." : "A torch can soften my bite.";
-    if (hasReplyWord(lower, "attack") || hasReplyWord(lower, "fight"))
-        return wounded ? "I'd rather skip another fight." : "I'd rather talk than fight.";
-    if (hasReplyWord(lower, "truce") || hasReplyWord(lower, "peace"))
-        return "Fine. Words before teeth.";
-    if (hasReplyWord(lower, "chest"))
-        return "The chest can mend your wounds.";
-    if (hasReplyWord(lower, "hello") || hasReplyWord(lower, "hi") || hasTorch || wounded)
+    }
+    if (message == NULL) {
         return greeting;
+    }
+
+    // Check whole words so the "hi" in "this" does not count as a greeting.
+    if (hasWord(message, "torch") || hasWord(message, "fire")) {
+        return hasTorch ? "Lower the torch, please." : "A torch can soften my bite.";
+    }
+    if (hasWord(message, "attack") || hasWord(message, "fight")) {
+        return wounded ? "I'd rather skip another fight." : "I'd rather talk than fight.";
+    }
+    if (hasWord(message, "truce") || hasWord(message, "peace")) {
+        return "Fine. Words before teeth.";
+    }
+    if (hasWord(message, "chest")) {
+        return "The chest can mend your wounds.";
+    }
+    if (hasWord(message, "hello") || hasWord(message, "hi") || hasTorch || wounded) {
+        return greeting;
+    }
     return "What do you want to know?";
 }
 
-// This checks whether a picture cell contains a visible character.
-static int hasObjectInk(const Dictionary3D *obj, int row, int col) {
-    const char *line = obj->stamp[row];
+// This checks whether the object's picture covers the space at (x, y).
+// The map, pickups and fights all use this check so blank spaces never count.
+static int objectCovers(const Dictionary3D *object, int x, int y) {
+    // Check both positions before working out how far apart they are.
+    if (isWall(x, y) || isWall(object->x, object->y)) {
+        return 0;
+    }
+
+    int row = y - object->y;  // How far down the picture we are
+    int col = x - object->x;  // How far across the picture we are
+    if (row < 0 || row >= object->height || col < 0 || col >= object->width ||
+        (size_t)row >= sizeof object->stamp / sizeof object->stamp[0]) {
+        return 0;
+    }
+
+    const char *line = object->stamp[row];  // The row to check, which may be shorter than the others
     return line != NULL && (size_t)col < strlen(line) && line[col] != ' ';
 }
 
-// This checks whether an object covers a walkable map tile.
-static int objectCovers(const Dictionary3D *obj, int x, int y) {
-    long long row = (long long)y - obj->y;
-    long long col = (long long)x - obj->x;
-    return !isWall(x, y) && row >= 0 && row < obj->height &&
-           row < (long long)(sizeof obj->stamp / sizeof obj->stamp[0]) &&
-           col >= 0 && col < obj->width && hasObjectInk(obj, (int)row, (int)col);
-}
-
-// This finds the first living goblin on the player tile or one of its four sides.
+// This finds the first living goblin the player can reach, or returns -1.
+// A goblin can still fight after it has used its first bite.
 int goblinInReach(const Dictionary3D dict[], int count, int x, int y) {
-    const int neighbors[][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-    int i;
-    size_t step;
-    if (isWall(x, y)) return -1;
+    // Check the player's space and the four spaces above, below and to either side.
+    static const int neighbours[][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    if (dict == NULL || count < 1 || count > DICT_MAX || isWall(x, y)) {
+        return -1;
+    }
 
-    for (i = 0; i < count; i++) {
-        const Dictionary3D *obj = &dict[i];
-        if (!objectIsGoblin(obj) || obj->health <= 0) continue;
-        for (step = 0; step < sizeof neighbors / sizeof neighbors[0]; step++)
-            if (objectCovers(obj, x + neighbors[step][0], y + neighbors[step][1]))
-                return i;
+    // The player can talk to or fight the goblin at this index.
+    for (int index = 0; index < count; index++) {
+        const Dictionary3D *object = &dict[index];  // The object we are checking
+        if (!objectIsGoblin(object) || object->health <= 0) {
+            continue;
+        }
+
+        // Try each space in turn because a goblin covers several spaces.
+        for (size_t step = 0; step < sizeof neighbours / sizeof neighbours[0]; step++) {
+            if (objectCovers(object, x + neighbours[step][0], y + neighbours[step][1])) {
+                return index;
+            }
+        }
     }
     return -1;
 }
 
-// This draws an object using its current state.
-void stampObject(char grid[ROWS][COLS], const Dictionary3D *obj) {
-    int r, c;
-    int openChest = !obj->alive && strcmp(obj->word, "chest") == 0;
-    int collectedTorch = !obj->alive && strcmp(obj->word, "torch") == 0;
-    int goblin = objectIsGoblin(obj);
+// This draws an object on the map and skips any animation the player has used.
+void stampObject(char grid[ROWS][COLS], const Dictionary3D *object) {
+    if (grid == NULL || object == NULL || isWall(object->x, object->y)) {
+        return;
+    }
+    if (!object->alive && strcmp(object->relation, "action") == 0) {
+        return;
+    }
 
-    // Keep the used chest and torch visible, as well as living and defeated goblins.
-    if (!obj->alive && !openChest && !collectedTorch && !goblin) return;
-    for (r = 0; r < obj->height; r++) {
-        for (c = 0; c < obj->width; c++) {
-            int x = obj->x + c;
-            int y = obj->y + r;
-            if (objectCovers(obj, x, y)) {
-                char symbol = obj->stamp[r][c];
-                if (openChest)
-                    symbol = c == 0 ? '(' : ')';
-                else if (goblin)
-                    symbol = obj->health > 0 ? 'g' : 'G';
-                stampChar(grid, y, x, symbol);
+    // An open chest looks like parentheses. A defeated goblin appears as a capital G.
+    int openChest = !object->alive && strcmp(object->word, "chest") == 0;
+    int goblin = objectIsGoblin(object);
+
+    // Stop at the edge of the map even if the picture would go past it.
+    for (int row = 0; row < object->height && row < ROWS - object->y; row++) {
+        for (int col = 0; col < object->width && col < COLS - object->x; col++) {
+            int x = object->x + col;  // The map column to draw in
+            int y = object->y + row;  // The map row to draw in
+            if (!objectCovers(object, x, y)) {
+                continue;
             }
+
+            char symbol = object->stamp[row][col];  // The character in the original picture
+            if (openChest) {
+                symbol = col == 0 ? '(' : ')';
+            } else if (goblin) {
+                symbol = object->health > 0 ? 'g' : 'G';
+            }
+            stampChar(grid, y, x, symbol);
         }
     }
 }
 
-// This finds the first object with an unused encounter on the given tile.
+// This finds the top unused object at (x, y), or returns NULL if none is there.
 Dictionary3D *lookupObject(Dictionary3D dict[], int count, int x, int y) {
-    int i;
-    if (isWall(x, y)) return NULL;
+    if (dict == NULL || count < 1 || count > DICT_MAX || isWall(x, y)) {
+        return NULL;
+    }
 
-    for (i = 0; i < count; i++) {
-        Dictionary3D *obj = &dict[i];
-        if (obj->alive && objectCovers(obj, x, y))
-            return obj;
+    // Check the last picture first because it covers the one underneath at (15, 4).
+    for (int index = count - 1; index >= 0; index--) {
+        Dictionary3D *object = &dict[index];  // The next object to check
+        if (object->alive && objectCovers(object, x, y)) {
+            return object;
+        }
     }
     return NULL;
 }
+

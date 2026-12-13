@@ -1,54 +1,62 @@
 #ifndef SWARM_H
-#define SWARM_H
+#define SWARM_H  // Only include this header once
 
-// These numbers name the four plans a bee can choose.
-#define GOAL_CHASE  0
-#define GOAL_FLEE   1
-#define GOAL_GUARD  2
-#define GOAL_WANDER 3
+#define NPC_COUNT 6        // The game has 6 bees
+#define NPC_MAX_HEALTH 30  // How much health each bee starts with
 
-// This keeps one bee's position, condition, and movement plan together.
+// The game uses these numbers when it saves and displays each bee's goal.
+#define GOAL_CHASE  0  // Fly towards the player
+#define GOAL_FLEE   1  // Fly away from the player
+#define GOAL_GUARD  2  // Stay in the same space
+#define GOAL_WANDER 3  // Move from side to side
+
+// This structure stores one bee's position, health, mood and next move.
 typedef struct Npc {
-    // Store the column and row on the map.
-    int   x, y;
-    // Store the planned step along each axis.
-    int   dx, dy;
-    int   health;
-    // Mood 0 is angry, 1 is coward, and 2 is lazy.
-    int   mood;
-    // Keep the current plan and drawing frame.
-    int   goal;
-    int   frame;
-    // A zero flag means the defeated bee stops acting.
-    int   alive;
-    // Store the movement saved so far and the share to add this turn.
-    float state;
-    float target;
+    int x;        // The bee's column
+    int y;        // The bee's row
+    int dx;       // How many columns to move, from -1 to 1
+    int dy;       // How many rows to move, from -1 to 1
+    int health;   // How much health the bee has left
+    int mood;     // 0 means angry, 1 means coward and 2 means lazy
+    int goal;     // What the bee plans to do this turn
+    int frame;    // Which symbol to show when the player is close
+    int alive;    // 1 means alive, 0 means defeated
+    float state;  // How much of a move the bee has saved
+    float target; // How much of a move to add this turn
 } Npc;
 
-// This sets up a new bee at its starting position.
-void npcInit(Npc *n, int x, int y, int mood);
-// This picks a plan from the bee's scores.
-int  npcChooseGoal(const Npc *n, int playerX, int playerY, int playerHasTorch);
+// Start a bee at (x, y) with full health and the given mood.
+void npcInit(Npc *bee, int x, int y, int mood);
 
-// This updates the bee's plan, direction, and pace.
-void npcThink(Npc *n, int playerX, int playerY, int playerHasTorch);
+// Choose a goal based on the bee, the player's position and the torch.
+int npcChooseGoal(const Npc *bee, int playerX, int playerY, int playerHasTorch);
 
-// This tries the planned move when enough movement has built up.
-void npcMove(Npc *n);
-// This counts living bees on the tile and the eight neighboring tiles.
-int  npcCountAdjacent(const Npc swarm[], int count, int x, int y);
+// Plan which way the bee will move and how fast it will fly.
+void npcThink(Npc *bee, int playerX, int playerY, int playerHasTorch);
 
-// This picks the bee's visible map character.
-char npcSymbol(const Npc *n, int playerX, int playerY);
+// Move the bee one space if it has saved up a full move.
+void npcMove(Npc *bee);
 
-// This gives the word for the bee's current plan.
+// Return 1 if the bee can sting a player at (x, y).
+int npcInReach(const Npc *bee, int x, int y);
+
+// Count how many bees can sting the player at (x, y).
+int npcCountAdjacent(const Npc swarm[], int count, int x, int y);
+
+// Choose the bee's map symbol, or return a space for a missing or defeated bee.
+char npcSymbol(const Npc *bee, int playerX, int playerY);
+
+// Return the name of the goal, or wander if the goal is unknown.
 const char *npcGoalName(int goal);
-// This gives the word for the bee's mood.
+
+// Return the name of the mood, or lazy if the mood is unknown.
 const char *npcMoodName(int mood);
-// This gets a normal dialogue line for the bee's plan.
-const char *npcTalk(const Npc *n, unsigned turn);
-// This gets the bee's response to the supplied words.
-const char *npcReply(const Npc *n, const char *sentence, unsigned turn);
+
+// Choose what the bee says this turn based on its goal and health.
+const char *npcTalk(const Npc *bee, unsigned turn);
+
+// Choose the bee's reply to the player's message for this turn.
+const char *npcReply(const Npc *bee, const char *sentence, unsigned turn);
 
 #endif
+

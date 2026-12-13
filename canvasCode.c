@@ -1,39 +1,47 @@
 #include <stdio.h>
+#include <string.h>
+
 #include "canvasCode.h"
 
-// This clears old marks before drawing the next map.
+// This clears the map by filling every row with spaces.
 void wipeCanvas(char grid[ROWS][COLS]) {
-    int r, c;
-    for (r = 0; r < ROWS; r++)
-        for (c = 0; c < COLS; c++)
-            grid[r][c] = ' ';
-}
-
-// This prints the map one row at a time.
-void printCanvas(const char grid[ROWS][COLS]) {
-    int r, c;
-    // The grid stores individual characters, so each row needs its own newline.
-    for (r = 0; r < ROWS; r++) {
-        for (c = 0; c < COLS; c++)
-            putchar(grid[r][c]);
-        putchar('\n');
+    if (grid != NULL) {
+        memset(grid, ' ', ROWS * sizeof grid[0]);
     }
 }
 
-// This draws one character at a given row and column.
-void stampChar(char grid[ROWS][COLS], int row, int col, char symbol) {
-    // Check both indexes before writing so the mark stays inside the map.
-    if (row >= 0 && row < ROWS && col >= 0 && col < COLS)
-        grid[row][col] = symbol;
+// This prints the map one row at a time and stops if a write fails.
+void printCanvas(const char grid[ROWS][COLS]) {
+    if (grid == NULL) {
+        return;
+    }
+
+    // Rows have no final zero, so print exactly COLS characters from each one.
+    for (int row = 0; row < ROWS; row++) {
+        if (fwrite(grid[row], 1, COLS, stdout) != COLS || putchar('\n') == EOF) {
+            return;
+        }
+    }
 }
 
-// This turns a brightness value into one ASCII shade.
-char intensityToChar(int intensity) {
-    // The marks go from a dense @ to an empty space.
-    const char gradient[] = "@%#*+=-:. ";
-    int levels = (int)sizeof(gradient) - 1;
-    // Keep the input in range so the shade index is always valid.
-    if (intensity < 0) intensity = 0;
-    if (intensity > 255) intensity = 255;
-    return gradient[intensity * (levels - 1) / 255];
+// This draws a symbol only if its row and column are on the map.
+void stampChar(char grid[ROWS][COLS], int row, int col, char symbol) {
+    if (grid != NULL && row >= 0 && row < ROWS && col >= 0 && col < COLS) {
+        grid[row][col] = symbol;
+    }
 }
+
+// This picks one of ten symbols to show how bright a space is.
+char intensityToChar(int intensity) {
+    static const char shades[] = "@%#*+=-:. ";       // From darkest to lightest
+    const int last = (int)sizeof shades - 2;         // The last shade before the final zero
+
+    if (intensity <= 0) {
+        return shades[0];
+    }
+    if (intensity >= 255) {
+        return shades[last];
+    }
+    return shades[intensity * last / 255];
+}
+
