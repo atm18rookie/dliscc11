@@ -26,7 +26,7 @@ static const Scenario3D scenarios[SCEN_COUNT] = {
       "swarm", "torch", "fire"},
      "You check for danger nearby.", 12, 4},
     {SCEN_MYSTERY, "mystery",
-     {"dream", "magic", "secret", "why", "spell", "spells", "luma", "spark", "cast"},
+     {"dream", "magic", "secret", "why", "spell", "spells", "luma", "luna", "spark", "cast"},
      "A spell lights up the cave.", 11, 2},
     {SCEN_EXPLORE, "explore",
      {"map", "walk", "north", "look", "east", "west", "south", "walking",

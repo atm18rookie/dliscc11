@@ -710,6 +710,21 @@ static void testChatWords(void) {
           matchesChat("magic word", "spell", GENERAL_CHAT) &&
           matchesChat("cast LUMA at the bee", "luma", BEE_DIALOGUE) &&
           matchesChat("goblin, luma spell", "luma", GOBLIN_DIALOGUE));
+    check("Luna and Luma choose the same light spell",
+          matchesChat("LuNa!", "luma", GENERAL_CHAT) &&
+          matchesChat("cast luna at the swarm", "luma", BEE_DIALOGUE) &&
+          matchesChat("goblin spell luna", "luma", GOBLIN_DIALOGUE));
+    check("a charm can be named on either side of spell",
+          matchesChat("cast charm on the goblin", "charm", GOBLIN_DIALOGUE) &&
+          matchesChat("bee charm spell", "charm", BEE_DIALOGUE));
+    check("charm spell luna makes one Luna hit on the chosen character",
+          matchesChat("charm spell luna", "luma", GENERAL_CHAT) &&
+          matchesChat("charm spell luna on the bee", "luma", BEE_DIALOGUE) &&
+          matchesChat("goblin charm spell luna", "luma", GOBLIN_DIALOGUE) &&
+          !chatFindWord("charm fight luna", NULL));
+    check("unknown spells and conflicting attacks are refused",
+          !chatFindWord("lunar", NULL) && !chatFindWord("attack spell", NULL) &&
+          !chatFindWord("cast luna fight", NULL) && !chatFindWord("charm attack", NULL));
     check("a word inside another word does not count",
           !chatFindWord("beetle", NULL) && !chatFindWord("firefly", NULL) &&
           !chatFindWord("this", NULL) && !chatFindWord("goblin2", NULL));
@@ -809,6 +824,114 @@ static void testChatReplies(void) {
     check("luma lights the bee's hive and the goblin's cave",
           sameText(chatAnswer(&bee, luma), "Luma! The whole hive is glowing!") &&
           sameText(chatAnswer(&goblin, luma), "Luma! Now I can see the cave walls."));
+    check("a hostile spell ends the bee's friendship",
+          chatAnswer(&bee, charm) && bee.friendly &&
+          chatAnswer(&bee, spell) && !bee.friendly);
+    check("Luna ends the goblin's friendship and open deal",
+          chatAnswer(&goblin, charm) && goblin.friendly &&
+          chatAnswer(&goblin, chatFindWord("deal", NULL)) && goblin.offered &&
+          chatAnswer(&goblin, chatFindWord("luna", NULL)) &&
+          !goblin.friendly && !goblin.offered);
+}
+
+// This checks which chat actions can hurt a character and when a hit must be ignored.
+static void testCombatTargets(void) {
+    GameState game, before;  // The game before and after trying unsuitable targets
+    gameInit(&game);
+    memcpy(&before, &game, sizeof game);
+    check("attacks and the three spells can change health",
+          combatAction(ACTION_ATTACK) && combatAction(ACTION_SLASH) &&
+          combatAction(ACTION_STAB) && combatAction(ACTION_CHARM) &&
+          combatAction(ACTION_SPELL) && combatAction(ACTION_LUMA));
+    check("talk, deals, previews and unknown actions cannot hit",
+          !combatAction(ACTION_BEE_TALK) && !combatAction(ACTION_NEGOTIATE) &&
+          !combatAction(ACTION_TORCH) && !combatAction(ACTION_HEAL) &&
+          !combatAction(-1) && !combatAction(ACTION_COUNT));
+    check("a hit needs a game and a real opponent",
+          !combatHit(NULL, BEE_DIALOGUE, 0, ACTION_ATTACK).damage &&
+          !combatHit(&game, GENERAL_CHAT, 0, ACTION_ATTACK).damage &&
+          !combatHit(&game, (ChatKind)99, 0, ACTION_ATTACK).damage);
+    check("out-of-range bee and goblin numbers are refused",
+          !combatHit(&game, BEE_DIALOGUE, -1, ACTION_ATTACK).damage &&
+          !combatHit(&game, BEE_DIALOGUE, NPC_COUNT, ACTION_ATTACK).damage &&
+          !combatHit(&game, GOBLIN_DIALOGUE, -1, ACTION_ATTACK).damage &&
+          !combatHit(&game, GOBLIN_DIALOGUE, game.objectCount, ACTION_ATTACK).damage);
+    check("a chest or a bite picture is not a goblin",
+          !combatHit(&game, GOBLIN_DIALOGUE, 0, ACTION_ATTACK).damage &&
+          !combatHit(&game, GOBLIN_DIALOGUE, 7, ACTION_ATTACK).damage);
+    check("rejected requests leave health and the next roll alone",
+          !combatHit(&game, BEE_DIALOGUE, 0, ACTION_MOVE).damage &&
+          !combatHit(&game, GOBLIN_DIALOGUE, 1, INT_MAX).damage &&
+          !memcmp(&before, &game, sizeof game));
+    game.player.health = 0;
+    memcpy(&before, &game, sizeof game);
+    check("a defeated player cannot attack or drain health",
+          !combatHit(&game, GOBLIN_DIALOGUE, 1, ACTION_ATTACK).damage &&
+          !combatHit(&game, BEE_DIALOGUE, 0, ACTION_CHARM).damage &&
+          !memcmp(&before, &game, sizeof game));
+}
+
+// This checks how the player's health and the chosen opponent's health change together.
+static void testCombatHealth(void) {
+    GameState game;  // One world for the player, both goblins and the swarm
+    CombatResult hit;  // How much health changed on this hit
+    gameInit(&game);
+    game.player.health = 60;
+    hit = combatHit(&game, BEE_DIALOGUE, 0, ACTION_CHARM);
+    check("charm transfers five health from the selected bee",
+          hit.damage == 5 && hit.remaining == 25 && hit.drained == 5 && !hit.recovered &&
+          game.player.health == 65 && game.swarm[0].health == 25 &&
+          game.swarm[0].alive && game.swarm[1].health == NPC_MAX_HEALTH);
+    hit = combatHit(&game, BEE_DIALOGUE, 0, ACTION_SPELL);
+    check("a spell takes ten without healing the player",
+          hit.damage == 10 && hit.remaining == 15 && !hit.drained && !hit.recovered &&
+          game.player.health == 65 && game.swarm[0].health == 15 && game.swarm[0].alive);
+    hit = combatHit(&game, BEE_DIALOGUE, 0, ACTION_LUMA);
+    check("the last fifteen health give one bee drop",
+          hit.damage == 15 && !hit.remaining && !hit.drained && hit.recovered == 15 &&
+          game.player.health == 80 && !game.swarm[0].alive && !game.swarm[0].health);
+    hit = combatHit(&game, BEE_DIALOGUE, 0, ACTION_ATTACK);
+    check("a defeated bee gives no second drop or attack roll",
+          !hit.damage && !hit.recovered && game.player.health == 80 &&
+          game.randomState == UINT32_C(1125563295));
+
+    // The first two rolls give ordinary hits. The third doubles the damage.
+    hit = combatHit(&game, GOBLIN_DIALOGUE, 3, ACTION_ATTACK);
+    check("a wounded goblin has used its first encounter",
+          hit.damage == 10 && hit.remaining == 20 && !hit.recovered &&
+          game.objects[3].health == 20 && !game.objects[3].alive &&
+          game.objects[1].alive && game.objects[1].health == GOBLIN_MAX_HEALTH);
+    hit = combatHit(&game, BEE_DIALOGUE, 1, ACTION_SLASH);
+    check("slash uses the next roll on a different bee",
+          hit.damage == 10 && hit.remaining == 20 && game.swarm[1].health == 20);
+    hit = combatHit(&game, GOBLIN_DIALOGUE, 3, ACTION_STAB);
+    check("a critical hit defeats the goblin and restores fifteen",
+          hit.damage == 20 && !hit.remaining && !hit.drained && hit.recovered == 15 &&
+          !game.objects[3].health && game.player.health == 95 &&
+          game.randomState == UINT32_C(3833762634));
+    hit = combatHit(&game, GOBLIN_DIALOGUE, 3, ACTION_CHARM);
+    check("a defeated goblin gives no more health",
+          !hit.damage && !hit.drained && !hit.recovered && game.player.health == 95);
+
+    // Try a hit larger than the remaining health and a player who is nearly full.
+    game.swarm[1].health = 2;
+    hit = combatHit(&game, BEE_DIALOGUE, 1, ACTION_CHARM);
+    check("charm takes only two and the drop fills the last three",
+          hit.damage == 2 && hit.drained == 2 && hit.recovered == 3 &&
+          !game.swarm[1].alive && game.player.health == PLAYER_MAX_HEALTH);
+    game.player.health = 99;
+    hit = combatHit(&game, GOBLIN_DIALOGUE, 1, ACTION_CHARM);
+    check("charm takes five but only one fits the player's bar",
+          hit.damage == 5 && hit.drained == 1 && !hit.recovered &&
+          game.player.health == 100 && game.objects[1].health == 25);
+    hit = combatHit(&game, GOBLIN_DIALOGUE, 1, ACTION_LUMA);
+    check("Luna leaves a wounded goblin able to fight",
+          hit.damage == 15 && hit.remaining == 10 && !hit.recovered &&
+          game.objects[1].health == 10 && !game.objects[1].alive);
+    hit = combatHit(&game, GOBLIN_DIALOGUE, 1, ACTION_SPELL);
+    check("a drop at full health never overfills the player",
+          hit.damage == 10 && !hit.remaining && !hit.recovered &&
+          game.player.health == 100 && game.turn == 0);
 }
 
 // This checks which messages the player can replay.
@@ -1229,6 +1352,35 @@ static void testPendingEncounters(void) {
           lookupObject(loaded.objects, loaded.objectCount, 15, 4) == &loaded.objects[7]);
 }
 
+// This checks that a saved fight keeps the damage and pays each health drop only once.
+static void testCombatSave(void) {
+    GameState game, loaded;  // The fight before and after a restart
+    CombatResult hit;        // The result of attacking after loading
+    gameInit(&game);
+    gameInit(&loaded);
+    game.player.health = 50;
+    combatHit(&game, GOBLIN_DIALOGUE, 1, ACTION_LUMA);
+    combatHit(&game, BEE_DIALOGUE, 2, ACTION_CHARM);
+    combatHit(&game, BEE_DIALOGUE, 2, ACTION_ATTACK);
+    check("save and resume two wounded opponents",
+          saveGame(&game) && loadGame(&loaded) && loaded.player.health == 55 &&
+          !loaded.objects[1].alive && loaded.objects[1].health == 15 &&
+          loaded.swarm[2].alive && loaded.swarm[2].health == 15 &&
+          loaded.randomState == game.randomState);
+    hit = combatHit(&loaded, GOBLIN_DIALOGUE, 1, ACTION_LUMA);
+    check("a resumed goblin fight still awards the drop",
+          hit.recovered == 15 && loaded.player.health == 70 && !loaded.objects[1].health);
+    hit = combatHit(&loaded, BEE_DIALOGUE, 2, ACTION_LUMA);
+    check("a resumed bee fight still awards the drop",
+          hit.recovered == 15 && loaded.player.health == 85 && !loaded.swarm[2].alive);
+    check("reloading a victory cannot award either drop again",
+          saveGame(&loaded) && loadGame(&game) && !game.objects[1].health &&
+          !game.swarm[2].alive && !game.swarm[2].health &&
+          !combatHit(&game, GOBLIN_DIALOGUE, 1, ACTION_ATTACK).damage &&
+          !combatHit(&game, BEE_DIALOGUE, 2, ACTION_ATTACK).damage &&
+          game.player.health == 85 && game.randomState == loaded.randomState);
+}
+
 // This checks that loading brings back the player's progress, even from older saves.
 static void testPersistence(void) {
     GameState saved, loaded;  // The game we save and the game we load into
@@ -1338,6 +1490,7 @@ static void testPersistence(void) {
           loaded.objects[3].health == 0);
     testDamagedSaves(snapshot);
     testPendingEncounters();
+    testCombatSave();
 
     // Add ten more lines so both lists have to make room for new entries.
     for (int i = 0; i < HISTORY_CAPACITY; i++) {
@@ -1433,6 +1586,8 @@ int main(void) {
     testChatWords();
     testChatDeals();
     testChatReplies();
+    testCombatTargets();
+    testCombatHealth();
     testChat();
     testPanel();
     testActions();

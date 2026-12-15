@@ -152,9 +152,9 @@ static const ChatWord chatWords[] = {
      "Try charm goblin or charm bees.",
      "That smells like flowers! Let's be friends.", "A heart for me? Let's be friends."},
     {"spell", {"spells", "magic", "cast", "spark"}, ACTION_SPELL, SCEN_MYSTERY,
-     "The magic word is luma. Try it with a bee or a goblin.",
+     "Try cast luna or cast luma with a nearby bee or goblin.",
      "Say luma to light up the hive.", "Say luma to light up my cave."},
-    {"luma", {NULL}, ACTION_LUMA, SCEN_MYSTERY,
+    {"luma", {"luna"}, ACTION_LUMA, SCEN_MYSTERY,
      "Luma! A little light appears.",
      "Luma! The whole hive is glowing!", "Luma! Now I can see the cave walls."},
     {"negotiate", {"negotiating", "negotiation", "truce", "peace", "deal"}, ACTION_NEGOTIATE, SCEN_TALK,
@@ -195,7 +195,7 @@ static const ChatWord chatWords[] = {
      "Look for the chest marked ##.", "My treasure is honey.", "Find the chest marked ##."},
     {"help", {"scared", "die"}, ACTION_BEE_TALK, SCEN_TALK,
      "Type goblin or bees, then try talk, charm or spell.",
-     "Try spell. I'll teach you a magic word.", "Try negotiate. We can make a deal."}
+     "Luna is the magic word. Spells hurt me!", "Try negotiate. We can make a deal."}
 };
 
 _Static_assert(sizeof chatWords / sizeof chatWords[0] <= CHAT_WORD_LIMIT,
@@ -238,6 +238,7 @@ static int joiningWord(const char *text) {
 const ChatWord *chatFindWord(const char *line, ChatKind *target) {
     ChatKind who = GENERAL_CHAT;   // No character named yet
     const ChatWord *word = NULL;   // The action we found
+    int charmSpell = 0;          // The player can finish "charm spell" with "luna"
     int magic = 0;                 // We allow "word" after "magic"
     if (target != NULL) *target = GENERAL_CHAT;
     if (line == NULL || strlen(line) >= COMMAND_LINE_SIZE) return NULL;
@@ -279,9 +280,20 @@ const ChatWord *chatFindWord(const char *line, ChatKind *target) {
         const ChatWord *next = lookupChatWord(text);  // The new word from the guide
         if (next == NULL) return NULL;
         if (word != NULL && word != next) {
-            // In "cast luma" the magic word tells us which spell to use.
-            if (word->action == ACTION_LUMA && next->action == ACTION_SPELL) continue;
-            if (word->action != ACTION_SPELL || next->action != ACTION_LUMA) return NULL;
+            // In "cast luna" or "charm spell" the name tells us which spell to use.
+            if (next->action == ACTION_SPELL &&
+                (word->action == ACTION_LUMA || word->action == ACTION_CHARM)) {
+                charmSpell = word->action == ACTION_CHARM && !strcmp(text, "spell");
+                continue;
+            }
+            // The full phrase casts Luna once. It cannot also take health with a charm.
+            if (charmSpell && next->action == ACTION_LUMA) {
+                word = next;
+                charmSpell = 0;
+                continue;
+            }
+            if (word->action != ACTION_SPELL ||
+                (next->action != ACTION_LUMA && next->action != ACTION_CHARM)) return NULL;
         }
         word = next;
     }
@@ -308,8 +320,7 @@ const char *chatAnswer(Conversation *chat, const ChatWord *word) {
 
     chat->offered = word->action == ACTION_NEGOTIATE;
     if (yes || word->action == ACTION_CHARM) chat->friendly = 1;
-    if (no || word->action == ACTION_ATTACK || word->action == ACTION_SLASH ||
-        word->action == ACTION_STAB)
+    if (no || (combatAction(word->action) && word->action != ACTION_CHARM))
         chat->friendly = 0;
 
     if (chat->friendly && !strcmp(word->keyword, "talk"))
@@ -569,11 +580,17 @@ void chatLogLine(ChatState *chat, const char *who, const char *text) {
         return;
     }
 
-    // Drop the oldest line and move each name along with its message.
+    // A reply needs its command for the right picture. Keep or drop them together.
     if (chat->count == CHAT_RECENT_MAX) {
-        memmove(chat->who, chat->who + 1, sizeof chat->who - sizeof chat->who[0]);
-        memmove(chat->text, chat->text + 1, sizeof chat->text - sizeof chat->text[0]);
-        chat->count--;
+        size_t drop = 1;  // A greeting takes one line and a whole exchange takes two
+        if (!strcmp(chat->who[0], "you") && strcmp(chat->who[1], "you") != 0) drop = 2;
+        chat->count -= drop;
+        memmove(chat->who, chat->who + drop, chat->count * sizeof chat->who[0]);
+        memmove(chat->text, chat->text + drop, chat->count * sizeof chat->text[0]);
+
+        // The save file expects unused names and messages to be empty.
+        memset(chat->who + chat->count, 0, drop * sizeof chat->who[0]);
+        memset(chat->text + chat->count, 0, drop * sizeof chat->text[0]);
     }
     memcpy(chat->who[chat->count], speaker, sizeof speaker);
     memcpy(chat->text[chat->count], message, sizeof message);

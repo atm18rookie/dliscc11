@@ -3,9 +3,35 @@
 
 #include <stdio.h>
 
+#include "dreamSprite.h"
+
 #define COMMAND_LINE_SIZE 64    // Room for 63 bytes and the final zero
 
 struct GameState;              // The full structure is in saveGame.h
+
+// These amounts are the same on the map and in a live conversation.
+enum {
+    NORMAL_DAMAGE = 10,     // Health lost on a normal hit
+    CRITICAL_DAMAGE = 20,   // Health lost when the roll divides evenly by five
+    CHARM_DAMAGE = 5,       // Health a charm can take back for the player
+    SPELL_DAMAGE = 10,      // Health lost to a spark
+    LUNA_DAMAGE = 15,       // Health lost to a light spell
+    DROP_HEALTH = 15        // Health a dropped bar can give back
+};
+
+// This keeps the actual changes from one hit so the pictures show the right amounts.
+typedef struct CombatResult {
+    int damage;     // Health the target actually lost
+    int remaining;  // Health the target has left
+    int drained;    // Health the player gained from a charm
+    int recovered;  // Health the player gained from the dropped bar
+} CombatResult;
+
+// Check whether a chat picture stands for an attack or a spell.
+int combatAction(int action);
+
+// Apply one hit after the caller checks the distance to this bee or goblin.
+CombatResult combatHit(struct GameState *game, ChatKind kind, int index, int action);
 
 // Turn a word into a seed, or return 0 for NULL.
 unsigned hashWord(const char *word);

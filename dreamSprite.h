@@ -92,7 +92,7 @@ const char *wordBitmapName(const char *sentence);
 // Show the shape and its name together.
 void wordBitmapShow(const char *sentence);
 
-// Add a name and message, dropping the oldest line if the list is full.
+// Add a name and message, keeping each reply with its command.
 // Shorten long entries and skip empty or invalid ones.
 void chatLogLine(ChatState *chat, const char *who, const char *text);
 

@@ -196,7 +196,7 @@ static const Action3D actionClips[ACTION_COUNT] = {
         "The other character jumps back." },
       25, 3 },
 
-    { ACTION_LUMA, "luma",
+    { ACTION_LUMA, "luna",
       { { "          .              ",
           "  @   *             (b)  ",
           " / \\      .              " },
@@ -204,11 +204,26 @@ static const Action3D actionClips[ACTION_COUNT] = {
           "  @   . --*--       (b)  ",
           " / \\      /|\\            " },
         { "    .   \\   |   /   .    ",
-          "  @   --  LUMA!  -- (b)  ",
+          "  @   --  LUNA!  -- (b)  ",
           " / \\ .  /   |   \\   .    " } },
       { "A spark appears.",
         "The light spreads.",
-        "Luma lights the path." },
+        "Luna lights the path." },
+      25, 3 },
+
+    { ACTION_DROP, "health drop",
+      { { "                 [+++]   ",
+          "   @               .     ",
+          "  / \\             ...    " },
+        { "            .            ",
+          "   @     [+++]  .        ",
+          "  / \\               .    " },
+        { "  + + +                  ",
+          "   @ [+++]               ",
+          "  / \\                    " } },
+      { "A health bar falls.",
+        "The player picks up the bar.",
+        "The bar restores up to 15 health." },
       25, 3 }
 };
 
@@ -369,8 +384,12 @@ static void renderFrame(const Action3D *action, int frame, const ActionScene *sc
             panelLine(line);
         }
     }
+    // Let the hit land on the last picture before changing either bar.
     if (scene->health != NULL) {
-        panelLine(scene->health);
+        panelLine(frame < 2 && scene->beforeHealth ? scene->beforeHealth : scene->health);
+    }
+    if (scene->target != NULL) {
+        panelLine(frame < 2 && scene->beforeTarget ? scene->beforeTarget : scene->target);
     }
     if (scene->items != NULL) {
         panelLine(scene->items);
@@ -410,6 +429,7 @@ static void renderAction(int id, unsigned turn, const ActionScene *scene, int an
         }
     }
     height += panelLineCount(scene->health);
+    height += panelLineCount(scene->target);
     height += panelLineCount(scene->items);
 
     // Keep the reply in view while the three pictures change below it.

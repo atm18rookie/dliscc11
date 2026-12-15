@@ -6,17 +6,15 @@
 #include "actionAnimation.h"
 #include "canvasCode.h"
 #include "gen.h"
+#include "objectGame.h"
 #include "saveGame.h"
-
 // These names keep the health, damage and distance settings together.
 enum {
-    HEALTH_BAR_WIDTH = 20,  // Each mark on the bar stands for 5 health points
+    HEALTH_BAR_WIDTH = 20,  // Each mark covers one twentieth of a full bar
     HUD_LINE_SIZE = 48,     // Space for one line of text and the last zero
     TALK_RADIUS = 4,        // How far away a bee can hear the player
     STING_DAMAGE = 5,       // Health lost from one sting
-    STAR_HEALTH = 5,        // How much health a falling star gives back
-    NORMAL_DAMAGE = 10,     // Damage from a normal hit
-    CRITICAL_DAMAGE = 20    // Damage from a critical hit
+    STAR_HEALTH = 5         // How much health a falling star gives back
 };
 
 // This keeps track of the chest and the torch even after the player uses them.
@@ -39,17 +37,65 @@ static Landmarks gameLandmarks(const GameState *game) {
     return landmarks;
 }
 
-// This draws a bar to show how much health the player has left.
-static void formatHealthBar(int health, char line[HUD_LINE_SIZE]) {
+// This uses the same width for a player with 100 health and an opponent with 30.
+static void formatHealthBar(const char *name, int health, int maximum, char line[HUD_LINE_SIZE]) {
     char bar[HEALTH_BAR_WIDTH + 1];  // Space for the bar and its ending zero
 
     // We round up so the bar still shows one mark if the player has only 1 HP.
-    int filled = (health * HEALTH_BAR_WIDTH + PLAYER_MAX_HEALTH - 1) / PLAYER_MAX_HEALTH;
+    int filled = (health * HEALTH_BAR_WIDTH + maximum - 1) / maximum;
 
     for (int i = 0; i < HEALTH_BAR_WIDTH; i++)
         bar[i] = i < filled ? '#' : '.';
     bar[HEALTH_BAR_WIDTH] = '\0';
-    snprintf(line, HUD_LINE_SIZE, "Health [%s] %d/%d", bar, health, PLAYER_MAX_HEALTH);
+    snprintf(line, HUD_LINE_SIZE, "%s [%s] %d/%d", name, bar, health, maximum);
+}
+
+// This numbers each bee and goblin so we can see which one we are talking to.
+static void opponentBar(const GameState *game, ChatKind kind, int index, int lost,
+                        char line[HUD_LINE_SIZE]) {
+    char name[20];  // The same goblin number we use beside the map
+    if (kind == BEE_DIALOGUE) {
+        snprintf(name, sizeof name, "Bee %d", index + 1);
+        formatHealthBar(name, game->swarm[index].health + lost, NPC_MAX_HEALTH, line);
+    } else {
+        int number = 0;  // Count just the goblins up to this place in the object list
+        for (int i = 0; i <= index; i++) {
+            if (objectIsGoblin(&game->objects[i])) number++;
+        }
+        snprintf(name, sizeof name, "Goblin %d", number);
+        formatHealthBar(name, game->objects[index].health + lost, GOBLIN_MAX_HEALTH, line);
+    }
+}
+
+// This puts both health bars on every frame of a live conversation or fight.
+static void playFight(const GameState *game, ChatKind kind, int index, int action,
+                      const char *speaker, const char *reply, const CombatResult *hit) {
+    char health[HUD_LINE_SIZE], target[HUD_LINE_SIZE];  // The bars at the end of this action
+    char oldHealth[HUD_LINE_SIZE], oldTarget[HUD_LINE_SIZE];  // The bars before it landed
+    int after = game->player.health;  // Health after both the hit and any drop
+    int gained = 0;  // Only show the health we gained in this picture
+    int lost = 0;    // Only show the damage once
+
+    // The drop has its own picture after the attack. A charm can heal us in both.
+    if (hit != NULL) {
+        if (action == ACTION_DROP) {
+            gained = hit->recovered;
+        } else {
+            after -= hit->recovered;
+            gained = hit->drained;
+            lost = hit->damage;
+        }
+    }
+    formatHealthBar("You", after - gained, PLAYER_MAX_HEALTH, oldHealth);
+    formatHealthBar("You", after, PLAYER_MAX_HEALTH, health);
+    opponentBar(game, kind, index, lost, oldTarget);
+    opponentBar(game, kind, index, 0, target);
+    const ActionScene scene = {
+        .speaker = speaker, .line = reply, .health = health, .target = target,
+        .beforeHealth = oldHealth, .beforeTarget = oldTarget,
+        .opponent = kind == GOBLIN_DIALOGUE ? 'g' : '\0'
+    };
+    actionPlayScene(action, game->turn, &scene);
 }
 
 // This shows the player's health, the items and how each goblin is doing.
@@ -65,7 +111,7 @@ static void showHud(const GameState *game) {
                    object->health == 0 ? "defeated" :
                    object->alive ? "waiting" : "encountered");
     }
-    formatHealthBar(game->player.health, health);
+    formatHealthBar("Health", game->player.health, PLAYER_MAX_HEALTH, health);
     puts(health);
     if (landmarks.chest != NULL) {
         const Dictionary3D *chest = landmarks.chest;  // We check if the chest is still closed
@@ -92,7 +138,7 @@ static void playScene(const GameState *game, int action, const char *speaker,
     Landmarks landmarks = gameLandmarks(game);  // Which items the player has found
     char health[HUD_LINE_SIZE], items[HUD_LINE_SIZE];  // The two lines below the picture
 
-    formatHealthBar(game->player.health, health);
+    formatHealthBar("Health", game->player.health, PLAYER_MAX_HEALTH, health);
     snprintf(items, sizeof items, "Chest %s | t Torch %s",
              landmarks.chest != NULL && !landmarks.chest->alive ? "open" : "closed",
              landmarks.torch != NULL && !landmarks.torch->alive ? "collected" : "available");
@@ -217,7 +263,7 @@ static void moveStars(GameState *game) {
 }
 
 // This checks the player's space, moves the bees and then moves the stars.
-static void gameAdvance(GameState *game) {
+static void gameAdvance(GameState *game, int charmedBee) {
     Player *player = &game->player;  // We check the player's health throughout the turn
 
     game->turn++;
@@ -236,6 +282,11 @@ static void gameAdvance(GameState *game) {
     }
     // We count how many bees can sting the player after they have all moved.
     int adjacentBees = npcCountAdjacent(game->swarm, NPC_COUNT, player->x, player->y);
+    // A charm stops just that bee's sting for this turn. The others can still sting.
+    if (charmedBee >= 0 && charmedBee < NPC_COUNT &&
+        npcInReach(&game->swarm[charmedBee], player->x, player->y)) {
+        adjacentBees--;
+    }
     if (adjacentBees > 0) {
         int damage = STING_DAMAGE * adjacentBees;  // Damage from all the stings together
         damageHealth(&player->health, damage);
@@ -250,66 +301,64 @@ static void gameAdvance(GameState *game) {
     moveStars(game);
 }
 
-// This doubles the damage when the random number divides evenly by five.
-static int attackDamage(GameState *game) {
-    return gameRandom(game) % 5u == 0u ? CRITICAL_DAMAGE : NORMAL_DAMAGE;
+// This shows the bar the player picked up when an opponent reached zero health.
+static void showDrop(const GameState *game, ChatKind kind, int index, const CombatResult *hit) {
+    int recovered = hit->recovered;  // How much of the drop fit on the bar
+    char message[HUD_LINE_SIZE];  // A full player bar leaves no room for extra health
+    if (recovered == 0)
+        snprintf(message, sizeof message, "Health bar dropped. Already at full health.");
+    else
+        snprintf(message, sizeof message, "Health bar dropped! Restored %d HP.", recovered);
+    puts(kind == BEE_DIALOGUE ? "Bee defeated." : "Goblin defeated.");
+    playFight(game, kind, index, ACTION_DROP, "drop", message, hit);
 }
 
-// This lets the player fight a nearby goblin. If it survives, it bites back.
+// This lets a surviving goblin bite back once after a map or chat attack.
+static void biteBack(GameState *game, int index) {
+    int damage = goblinBite(game, &game->objects[index]);  // The torch halves the bite
+    printf("The goblin bites back (-%d).\n", damage);
+    if (game->player.torch) puts("Your torch weakens the bite.");
+}
+
+// This lets the player fight the goblin in reach with the map key f.
 static int gameFightGoblin(GameState *game, int index) {
     if (index < 0) {
         puts("No goblin is in reach.");
         return 0;
     }
 
-    Dictionary3D *goblin = &game->objects[index];  // The goblin the player is fighting
-
-    int action = actionChooseCombat("player attack", game->turn);  // Which attack to show
-    int damage = attackDamage(game);  // Health this hit takes off the goblin
-    char result[HUD_LINE_SIZE];  // The message showing the goblin's health
-
-    // This uses up the goblin's first bite. It can still fight while it has health left.
-    goblin->alive = 0;
-
-    damageHealth(&goblin->health, damage);
-    snprintf(result, sizeof result, "Goblin HP %d/%d after %d damage.",
-             goblin->health, GOBLIN_MAX_HEALTH, damage);
-    playScene(game, action, "you", result, 'g');
-    printf("You %s the goblin with a %s for %d!\n",
-           damage == CRITICAL_DAMAGE ? "CRIT" : "hit", actionById(action)->name, damage);
-    printf("Goblin health: %d/%d.\n", goblin->health, GOBLIN_MAX_HEALTH);
-    if (goblin->health == 0) {
-        puts("Goblin defeated.");
-    } else {
-        printf("The goblin bites back (-%d).\n", goblinBite(game, goblin));
-        if (game->player.torch) puts("Your torch weakens the bite.");
-    }
+    int action = actionChooseCombat("player attack", game->turn);  // Slash or stab
+    CombatResult hit = combatHit(game, GOBLIN_DIALOGUE, index, action);
+    char result[HUD_LINE_SIZE];  // Show only the health the goblin actually lost
+    if (!hit.damage) return 0;
+    snprintf(result, sizeof result, "The goblin lost %d HP.", hit.damage);
+    playFight(game, GOBLIN_DIALOGUE, index, action, "you", result, &hit);
+    printf("Goblin health: %d/%d.\n", hit.remaining, GOBLIN_MAX_HEALTH);
+    if (hit.remaining == 0)
+        showDrop(game, GOBLIN_DIALOGUE, index, &hit);
+    else
+        biteBack(game, index);
     return 1;
 }
 
-// This lets the player hit all the bees close enough to reach in one turn.
+// This uses one swing for every bee in reach. Each bee gets its own roll and bar.
 static void gameAttack(GameState *game) {
-    int hit = 0;  // This becomes 1 if we hit at least one bee
-    int action = actionChooseCombat("player attack", game->turn);  // Show one swing for the whole attack
+    int hitAny = 0;  // A swing can miss every bee and still use a turn
+    int action = actionChooseCombat("player attack", game->turn);  // Slash or stab
     playScene(game, action, "you", "I swing at the nearby bees.", '\0');
-    // Two bees can share a space, so we keep checking after the first hit.
+
     for (int index = 0; index < NPC_COUNT; index++) {
-        Npc *bee = &game->swarm[index];  // The bee we might hit
-        if (npcInReach(bee, game->player.x, game->player.y)) {
-            int damage = attackDamage(game);  // Each bee gets its own damage roll
-            hit = 1;
-            damageHealth(&bee->health, damage);
-            printf("You %s the bee with a %s for %d!\n",
-                   damage == CRITICAL_DAMAGE ? "CRIT" : "hit", actionById(action)->name, damage);
-            if (bee->health == 0) {
-                bee->alive = 0;
-                puts("Bee squashed!");
-            }
-        }
+        if (!npcInReach(&game->swarm[index], game->player.x, game->player.y)) continue;
+        CombatResult hit = combatHit(game, BEE_DIALOGUE, index, action);
+        char bar[HUD_LINE_SIZE];  // Show the new health even if two bees share a space
+        hitAny = 1;
+        printf("You hit bee %d with a %s for %d HP.\n",
+               index + 1, actionById(action)->name, hit.damage);
+        opponentBar(game, BEE_DIALOGUE, index, 0, bar);
+        puts(bar);
+        if (!hit.remaining) showDrop(game, BEE_DIALOGUE, index, &hit);
     }
-    if (!hit) {
-        printf("Your %s cuts empty air.\n", actionById(action)->name);
-    }
+    if (!hitAny) printf("Your %s cuts empty air.\n", actionById(action)->name);
 }
 
 // These directions are used when we show the exits or give the player a hint.
@@ -345,17 +394,17 @@ static void announceEncounters(const GameState *game, EncounterView before,
 
     if (view.arrival >= 0) {
         const Npc *bee = &game->swarm[view.arrival];  // The closest bee that just came near
-        // A bee can hear us from further away than we can hit it.
+        // A bee can hear us from further away than the j key reaches.
         if (npcCountAdjacent(game->swarm, NPC_COUNT, player->x, player->y) > 0) {
-            puts("Bee encounter! Enter t to talk or j to attack nearby bees.");
+            puts("Bee encounter! Use t to talk or fight, or j to hit nearby bees.");
         } else {
-            puts("Bee encounter! Enter t to talk. Move closer before attacking.");
+            puts("Bee encounter! Use t to fight in chat. Move closer to use j.");
         }
         playScene(game, ACTION_BEE_ENCOUNTER, "bee", npcTalk(bee, game->turn), '\0');
     }
     if (view.goblin >= 0 && view.goblin != before.goblin) {
         const Dictionary3D *goblin = &game->objects[view.goblin];  // The goblin now in reach
-        puts("Goblin encounter! Enter g to talk or f to fight.");
+        puts("Goblin encounter! Use g to talk or fight, or f to attack on the map.");
         playScene(game, ACTION_GOBLIN_ENCOUNTER, "goblin",
                   goblinReply(goblin, NULL, player->torch), '\0');
     }
@@ -549,13 +598,14 @@ static Command readCommand(const char *input) {
 // This shows the commands and explains which ones use a turn.
 static void showHelp(void) {
     puts("Move: w north, a west, s south, d east. j attack bees.");
-    puts("Bees hear you within four tiles. Attacks reach your tile and all eight neighbours.");
+    puts("Bees hear you within four tiles. The j key hits your tile and its neighbours.");
     puts("Use f to fight or g to talk to a goblin on this tile or one step away.");
     puts("m shortest route to a chest or torch. t talk to a nearby bee.");
-    puts("c chat anywhere. Type goblin or bees, then try charm, spell or negotiate.");
+    puts("c chat anywhere. Name a nearby bee or goblin to fight. Distant chat is a preview.");
+    puts("Live chat: attack, fight, charm, spell, cast luna. A defeat drops a health bar.");
     puts("k lists NPC words and aliases. In chat, use /words.");
     puts("v replay chat. o save. l load. h last 10 commands. ? help. q quit.");
-    puts("Enter one command per line. Moves, bee swings and fights in reach use a turn.");
+    puts("A valid move, j, an in-range f or a live chat hit costs one turn.");
     puts("Save includes recent commands and chat. Keep personal details out of the game.");
 }
 
@@ -662,10 +712,16 @@ static void showNpcWords(int freeChat) {
         panelLine("You can also say: charm goblin");
     }
     panelLine("talk   move   attack   charm   spell");
-    panelLine("Say luma to cast a light spell.");
+    panelLine("Each live hit costs one turn.");
+    panelLine("Attack or fight hits for 10 or 20.");
+    panelLine("Charm drains 5 and stops one reply hit.");
+    panelLine("Spell hits for 10. Luna or Luma for 15.");
+    panelLine("Chant charm spell luna for one Luna hit.");
+    panelLine("A defeat restores up to 15 health.");
+    if (freeChat) panelLine("No nearby target? Preview only.");
     panelLine("Try negotiate, then yes or no.");
     panelLine("/words  /scene  /video  /help  /quit");
-    panelLine("Chat leaves your map and health alone.");
+    panelLine("Talk and replay use no turns.");
 }
 
 // This gets the name we show and save with each reply.
@@ -693,46 +749,137 @@ static void openConversation(GameState *game, ChatKind kind, int index) {
         const char *greeting = nearbyReply(game, kind, index, NULL);  // The opening line
         int action = kind == BEE_DIALOGUE ? ACTION_BEE_TALK : ACTION_GOBLIN_TALK;  // Who talks
         chatLogLine(&game->chat, name, greeting);
-        actionChatReplay(action, name, greeting);
+        playFight(game, kind, index, action, name, greeting, NULL);
     }
 }
 
-// This answers one message and only records it if the character understood it.
-static const ChatWord *replyToChat(GameState *game, Conversation *chat, int index,
-                                   const char *line) {
-    ChatKind target;  // The name in the message, if there is one
-    const ChatWord *word = chatFindWord(line, &target);  // One action from the guide
-    if (word == NULL) {
-        puts("Try one word: talk, move, attack, charm, spell or negotiate.");
-        return NULL;
-    }
+// This remembers which real character answered, even if another bee moves closer.
+typedef struct LiveChat {
+    Conversation chat;    // The speaker, the offer and whether we are friends
+    int index;            // A place in the swarm or object list, or -1 for a preview
+    int locked;           // The t and g keys keep us with the same speaker
+    const ChatWord *last; // The last word we can show again with /scene
+} LiveChat;
 
-    // Check the new conversation first so a bad answer cannot cancel a deal.
-    Conversation next = *chat;  // Apply the change after we have a reply
-    if (target != GENERAL_CHAT && target != chat->speaker) {
-        if (index >= 0) {
-            printf("You are talking to the %s. Use /quit then c to switch.\n",
-                   speakerName(chat->speaker));
-            return NULL;
-        }
-        next = (Conversation){.speaker = target};
-    }
+// This looks for a real speaker when we name a character in general chat.
+static int findSpeaker(const GameState *game, ChatKind kind) {
+    EncounterView view = gameEncounterView(game, 0);  // Characters in hearing or fighting range
+    if (kind == BEE_DIALOGUE) return view.nearestBee;
+    if (kind == GOBLIN_DIALOGUE) return view.goblin;
+    return -1;
+}
 
-    const char *reply = chatAnswer(&next, word);  // The answer and the next mood
-    if (reply == NULL) {
-        puts("Say negotiate to a bee or goblin before answering yes or no.");
-        return NULL;
-    }
-    if (index >= 0 && (word->action == ACTION_TORCH ||
-        (next.speaker == GOBLIN_DIALOGUE && word->action == ACTION_ATTACK))) {
-        reply = nearbyReply(game, next.speaker, index, word->keyword);
-    }
-    *chat = next;
-    const char *name = speakerName(chat->speaker);  // The character who answered
+// This plays a reply once. Replaying the words later cannot cause another hit.
+static void showReply(GameState *game, const LiveChat *live, const char *line,
+                      const char *reply, const CombatResult *hit) {
+    ChatKind kind = live->chat.speaker;  // The character shown in the picture
+    const char *name = speakerName(kind);  // The same name goes in the chat log
+    int action = chatAction(live->last, kind);  // The three pictures for this reply
     chatLogLine(&game->chat, "you", line);
     chatLogLine(&game->chat, name, reply);
-    actionChatReplay(chatAction(word, chat->speaker), name, reply);
-    return word;
+    if (live->index >= 0)
+        playFight(game, kind, live->index, action, name, reply, hit);
+    else
+        actionChatReplay(action, name, reply);
+}
+
+// This tells the player what the hit did before the rest of the swarm moves.
+static void fightReply(char reply[CHAT_TEXT_CAPACITY], ChatKind kind, int action,
+                       const CombatResult *hit) {
+    if (!hit->remaining) {
+        snprintf(reply, CHAT_TEXT_CAPACITY, "You took my last %d HP! I dropped a health bar.",
+                 hit->damage);
+    } else if (action == ACTION_CHARM) {
+        snprintf(reply, CHAT_TEXT_CAPACITY, "Charmed! I lost %d HP. I won't %s this turn.",
+                 hit->damage, kind == BEE_DIALOGUE ? "sting" : "bite");
+    } else {
+        const char *move = action == ACTION_LUMA ? "Luna" :
+                           action == ACTION_SPELL ? "Your spell" : "Your hit";
+        snprintf(reply, CHAT_TEXT_CAPACITY, "%s took %d HP! I have %d left.",
+                 move, hit->damage, hit->remaining);
+    }
+}
+
+// This takes one turn for a real hit, including any bite, stings and falling stars.
+// Return zero when the fight ends so we cannot hit a defeated character again.
+static int chatFight(GameState *game, const LiveChat *live, const char *line) {
+    ChatKind kind = live->chat.speaker;  // Only the character in this chat takes the hit
+    int index = live->index;  // Keep the same opponent for the whole turn
+    int action = live->last->action;  // The attack or spell we chose
+    CombatResult hit = combatHit(game, kind, index, action);
+    char reply[CHAT_TEXT_CAPACITY];  // The character's answer saved with the command
+    int charmedBee = -1;  // Other bees still get their usual turn
+
+    if (!hit.damage) return 0;
+    fightReply(reply, kind, action, &hit);
+    showReply(game, live, line, reply, &hit);
+    if (action == ACTION_CHARM) {
+        printf("Charm restored %d HP.\n", hit.drained);
+        if (kind == BEE_DIALOGUE) charmedBee = index;
+    }
+    if (hit.remaining == 0)
+        showDrop(game, kind, index, &hit);
+    else if (kind == GOBLIN_DIALOGUE && action != ACTION_CHARM)
+        biteBack(game, index);
+
+    gameAdvance(game, charmedBee);
+    if (game->player.health == 0 || !hit.remaining) return 0;
+
+    // A wounded bee can fly away while the player is talking to it.
+    if (kind == BEE_DIALOGUE) {
+        EncounterView view = gameEncounterView(game, 0);  // Check this bee, not just the nearest
+        if (!(view.nearbyBees & (1u << index))) {
+            puts("The bee flew out of hearing range.");
+            return 0;
+        }
+        printf("Bee %d now plans to %s.\n", index + 1, npcGoalName(game->swarm[index].goal));
+    }
+    // The player may have lost health after the attack picture finished.
+    char bar[HUD_LINE_SIZE];  // The two bars after all the changes this turn
+    printf("Turn %u after the fight:\n", game->turn);
+    formatHealthBar("You", game->player.health, PLAYER_MAX_HEALTH, bar);
+    puts(bar);
+    opponentBar(game, kind, index, 0, bar);
+    puts(bar);
+    return 1;
+}
+
+// This checks the speaker and reply before changing a deal or spending a turn.
+static int replyToChat(GameState *game, LiveChat *live, const char *line) {
+    ChatKind target;  // The character named in the message
+    const ChatWord *word = chatFindWord(line, &target);  // One action from the guide
+    if (word == NULL) {
+        puts("Try one word: talk, move, attack, charm, spell, luna or negotiate.");
+        return 1;
+    }
+
+    LiveChat next = *live;  // An invalid answer must not cancel an offer
+    if (target != GENERAL_CHAT && target != next.chat.speaker) {
+        if (live->locked) {
+            printf("You are talking to the %s. Use /quit then c to switch.\n",
+                   speakerName(live->chat.speaker));
+            return 1;
+        }
+        next.chat = (Conversation){.speaker = target};
+        next.index = findSpeaker(game, target);
+    }
+
+    const char *reply = chatAnswer(&next.chat, word);  // The answer and any change of mood
+    if (reply == NULL) {
+        puts("Say negotiate to a bee or goblin before answering yes or no.");
+        return 1;
+    }
+    next.last = word;
+    *live = next;
+    if (combatAction(word->action)) {
+        if (live->index >= 0) return chatFight(game, live, line);
+        puts("Preview only. Move near a bee or goblin and use t or g to fight.");
+    }
+    if (live->index >= 0 && word->action == ACTION_TORCH) {
+        reply = nearbyReply(game, live->chat.speaker, live->index, word->keyword);
+    }
+    showReply(game, live, line, reply, NULL);
+    return 1;
 }
 
 // This keeps asking for input until we get a usable line or the input ends.
@@ -752,56 +899,54 @@ static int nextLine(GameState *game, const char *prompt, char line[COMMAND_LINE_
     }
 }
 
-// This lets the player keep talking to the same character using one word at a time.
+// This lets the player keep talking or fighting until they leave or the fight ends.
 static void runChat(GameState *game, ChatKind kind, int index) {
-    char line[COMMAND_LINE_SIZE];         // One message or command
-    Conversation chat = {.speaker = kind};  // The character and any offer it made
-    const ChatWord *last = NULL;          // The last word that played an animation
+    char line[COMMAND_LINE_SIZE];  // One message or command
+    LiveChat live = {.chat.speaker = kind, .index = index, .locked = index >= 0};
+    EncounterView before = gameEncounterView(game, 0);  // Who was nearby before the fight
+    unsigned start = game->turn;  // Only redraw the map if something moved
 
     openConversation(game, kind, index);
-    for (;;) {
-        const char *prompt = chat.speaker == BEE_DIALOGUE ? "bee> " :
-                             chat.speaker == GOBLIN_DIALOGUE ? "goblin> " : "chat> ";
-        if (!nextLine(game, prompt, line)) return;
+    while (game->player.health > 0) {
+        const char *prompt = live.chat.speaker == BEE_DIALOGUE ? "bee> " :
+                             live.chat.speaker == GOBLIN_DIALOGUE ? "goblin> " : "chat> ";
+        if (!nextLine(game, prompt, line)) break;
 
-        // Only show the larger picture when the player asks for it.
-        if (strcmp(line, "/scene") == 0 || strcmp(line, "animate") == 0 ||
-            strcmp(line, "action") == 0) {
-            if (last == NULL) {
+        // Handle scene controls here and record them just once in the command history.
+        if (!strcmp(line, "/scene") || !strcmp(line, "animate") || !strcmp(line, "action")) {
+            addHistory(&game->history, line);
+            if (live.last == NULL)
                 puts("Try a chat word first, then /scene.");
-            } else {
-                scenarioVideoShowById(&game->scenario, last->scenario, last->keyword, 0);
-            }
+            else
+                scenarioVideoShowById(&game->scenario, live.last->scenario, live.last->keyword, 0);
             continue;
         }
         if (line[0] != '/') {
-            const ChatWord *word = replyToChat(game, &chat, index, line);  // A valid choice
-            if (word != NULL) last = word;
+            addHistory(&game->history, line);
+            if (!replyToChat(game, &live, line)) {
+                if (game->player.health > 0) puts("Back on the map. Use v to replay.");
+                break;
+            }
             continue;
         }
 
-        switch (processCommand(game, line, 1)) {
-        case QUIT:
-        case LOAD:
-            // The player may be somewhere else after loading. Go back to the map.
-            return;
-        case COMMAND_HANDLED:
-            break;
-        case HELP:
+        Command command = processCommand(game, line, 1);  // Slash commands share the map rules
+        if (command == LOAD) return;  // The load already drew the restored map
+        if (command == QUIT) break;
+        if (command == HELP) {
             panelTop("CHAT HELP");
-            showNpcWords(kind == GENERAL_CHAT);
+            showNpcWords(!live.locked);
             panelLine("/scene shows a larger picture.");
             panelLine("/video replays the last few messages.");
             panelLine("/history shows the last ten commands.");
             panelLine("/save and /load use save.txt.");
             panelLine("/quit returns to the map.");
             panelBot();
-            break;
-        default:
+        } else if (command != COMMAND_HANDLED) {
             puts("Enter /help for chat commands.");
-            break;
         }
     }
+    if (game->turn != start) gameRender(game, before);
 }
 
 // This moves the player one space and tells us if the move worked.
@@ -883,7 +1028,7 @@ int main(void) {
         EncounterView before = gameEncounterView(&game, 0);  // Who was close before this turn
         // The bees and stars only move if the player's command used a turn.
         if (mapCommand(&game, action, before)) {
-            gameAdvance(&game);
+            gameAdvance(&game, -1);
             gameRender(&game, before);
         }
     }

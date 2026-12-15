@@ -21,7 +21,8 @@
 #define ACTION_PEACE            16  // Both sides meet by a white flag
 #define ACTION_ATTACK           17  // The other character dodges an attack
 #define ACTION_LUMA             18  // The light spreads across the path
-#define ACTION_COUNT            19  // How many actions the game can show
+#define ACTION_DROP             19  // A health bar falls and moves to the player
+#define ACTION_COUNT            20  // How many actions the game can show
 
 // This structure keeps the pictures and captions for one action together.
 typedef struct Action3D {
@@ -38,6 +39,9 @@ typedef struct ActionScene {
     const char *speaker; // Who is speaking
     const char *line;    // The words to show with the picture
     const char *health;  // The player's health bar, if shown
+    const char *target;  // The health bar of the bee or goblin in the fight
+    const char *beforeHealth;  // The player's bar before a charm or drop
+    const char *beforeTarget;  // The opponent's bar before the hit lands
     const char *items;   // The chest and torch details, if shown
     char opponent;       // Which letter replaces 'b', or zero to keep it
 } ActionScene;

@@ -1,10 +1,11 @@
 #include <ctype.h>
 #include <string.h>
 
+#include "actionAnimation.h"
 #include "canvasCode.h"
 #include "gen.h"
+#include "objectGame.h"
 #include "saveGame.h"
-
 // This turns a word into a number that the game can use as a seed.
 // Multiply by 31 and add each new byte. Keep the full result for the seed.
 unsigned hashWord(const char *word) {
@@ -147,6 +148,65 @@ unsigned gameRandom(GameState *game) {
     }
     game->randomState = game->randomState * UINT32_C(1103515245) + UINT32_C(12345);
     return (unsigned)((game->randomState >> 16) & UINT32_C(32767));
+}
+
+// This keeps greetings, pictures and offers separate from actions that cost health.
+int combatAction(int action) {
+    return action == ACTION_ATTACK || action == ACTION_SLASH || action == ACTION_STAB ||
+           action == ACTION_CHARM || action == ACTION_SPELL || action == ACTION_LUMA;
+}
+
+// This rolls for a normal hit or a critical hit. Magic leaves the next roll alone.
+static int attackDamage(GameState *game, int action) {
+    if (action == ACTION_CHARM) return CHARM_DAMAGE;
+    if (action == ACTION_SPELL) return SPELL_DAMAGE;
+    if (action == ACTION_LUMA) return LUNA_DAMAGE;
+    return gameRandom(game) % 5u == 0u ? CRITICAL_DAMAGE : NORMAL_DAMAGE;
+}
+
+// This gives back only the health that still fits on the player's bar.
+static int recoverHealth(Player *player, int amount) {
+    int before = player->health;  // Health before picking up the bar or using a charm
+    healHealth(&player->health, amount);
+    return player->health - before;
+}
+
+// This uses the same health and drop rules for map attacks and live chat.
+// The caller checks reach first and moves the world once after the whole action.
+CombatResult combatHit(GameState *game, ChatKind kind, int index, int action) {
+    CombatResult hit = {0};  // No damage means there was no valid hit
+    int *health;             // The real health field in the bee or goblin record
+
+    if (game == NULL || game->player.health <= 0 || index < 0 || !combatAction(action)) {
+        return hit;
+    }
+    if (kind == BEE_DIALOGUE) {
+        if (index >= NPC_COUNT || !game->swarm[index].alive) return hit;
+        health = &game->swarm[index].health;
+    } else if (kind == GOBLIN_DIALOGUE) {
+        if (index >= game->objectCount || index >= DICT_MAX ||
+            !objectIsGoblin(&game->objects[index])) return hit;
+        health = &game->objects[index].health;
+    } else {
+        return hit;
+    }
+
+    // A defeated character cannot give us a second drop or use up another roll.
+    int before = *health;  // Health left before the attack
+    if (before <= 0) return hit;
+    damageHealth(health, attackDamage(game, action));
+    hit.remaining = *health;
+    hit.damage = before - hit.remaining;
+
+    if (kind == BEE_DIALOGUE) {
+        game->swarm[index].alive = hit.remaining > 0;
+    } else {
+        // A goblin's flag is for the first bite. Its health decides if it can fight.
+        game->objects[index].alive = 0;
+    }
+    if (action == ACTION_CHARM) hit.drained = recoverHealth(&game->player, hit.damage);
+    if (hit.remaining == 0) hit.recovered = recoverHealth(&game->player, DROP_HEALTH);
+    return hit;
 }
 
 // This reads one line and trims spaces and tabs from both ends.
