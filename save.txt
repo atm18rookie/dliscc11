@@ -1,0 +1,65 @@
+player 30 8 100 1
+npc 5 2 0 0 0 1 0 1 1 0.5 0.5
+npc 9 3 0 1 0 0 0 0 0 0 1
+npc 25 1 0 2 0 -1 0 1 1 0.720000029 0.5
+npc 9 4 0 0 0 1 0 1 1 0.5 0.5
+npc 14 5 0 1 0 1 0 1 0 0.5 0.5
+npc 24 5 0 2 0 1 0 1 1 0.500000596 0.5
+obj 6 3 1
+obj 20 6 0
+obj 30 8 0
+obj 12 9 0
+obj 3 8 1
+obj 34 9 1
+obj 24 3 1
+obj 14 4 0
+obj 34 4 1
+obj 9 8 0
+obj 27 9 1
+obj 15 3 1
+star 6 3 2 2
+star 13 3 2 2
+star 24 5 -5 2
+world 74 4246880674
+history 10 1
+entry
+o
+entry
+d
+entry
+\d
+entry
+d
+entry
+d
+entry
+d
+entry
+d
+entry
+s
+entry
+s
+entry
+s
+chat 5
+message
+you
+slash
+message
+bee
+You took my last 5 HP! I dropped a health bar.
+message
+bee
+ouch! my wings hurt!
+message
+you
+stab
+message
+bee
+You took my last 10 HP! I dropped a health bar.
+message
+
+
+goblin-health 0 0
+scenario 0

@@ -40,7 +40,7 @@ typedef struct ActionScene {
     const char *line;    // The words to show with the picture
     const char *health;  // The player's health bar, if shown
     const char *target;  // The health bar of the bee or goblin in the fight
-    const char *beforeHealth;  // The player's bar before a charm or drop
+    const char *beforeHealth;  // The player's bar before a hit, charm or drop
     const char *beforeTarget;  // The opponent's bar before the hit lands
     const char *items;   // The chest and torch details, if shown
     char opponent;       // Which letter replaces 'b', or zero to keep it

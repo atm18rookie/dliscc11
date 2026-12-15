@@ -16,6 +16,7 @@ enum {
     CHARM_DAMAGE = 5,       // Health a charm can take back for the player
     SPELL_DAMAGE = 10,      // Health lost to a spark
     LUNA_DAMAGE = 15,       // Health lost to a light spell
+    STING_DAMAGE = 5,       // Health lost to a single bee
     DROP_HEALTH = 15        // Health a dropped bar can give back
 };
 
@@ -32,6 +33,9 @@ int combatAction(int action);
 
 // Apply one hit after the caller checks the distance to this bee or goblin.
 CombatResult combatHit(struct GameState *game, ChatKind kind, int index, int action);
+
+// Apply one eligible enemy's attack and return how much health the player lost.
+int enemyAttack(struct GameState *game, ChatKind kind, int index);
 
 // Turn a word into a seed, or return 0 for NULL.
 unsigned hashWord(const char *word);

@@ -209,6 +209,30 @@ CombatResult combatHit(GameState *game, ChatKind kind, int index, int action) {
     return hit;
 }
 
+// The caller picks who gets a turn. A defeated opponent cannot attack or take another turn.
+int enemyAttack(GameState *game, ChatKind kind, int index) {
+    if (game == NULL || game->player.health <= 0 || index < 0) return 0;
+
+    int damage;  // A sting has a fixed cost and the torch weakens a bite
+    if (kind == BEE_DIALOGUE) {
+        if (index >= NPC_COUNT || !game->swarm[index].alive ||
+            game->swarm[index].health <= 0) return 0;
+        damage = STING_DAMAGE;
+    } else if (kind == GOBLIN_DIALOGUE) {
+        if (index >= DICT_MAX || index >= game->objectCount) return 0;
+        Dictionary3D *goblin = &game->objects[index];  // The goblin taking this turn
+        if (!objectIsGoblin(goblin) || goblin->health <= 0) return 0;
+        goblin->alive = 0;  // This bite also counts as meeting the goblin for the first time
+        damage = game->player.torch ? goblin->effect / 2 : goblin->effect;
+    } else {
+        return 0;
+    }
+
+    int before = game->player.health;  // A final hit can only take the health left
+    damageHealth(&game->player.health, damage);
+    return before - game->player.health;
+}
+
 // This reads one line and trims spaces and tabs from both ends.
 // Finish reading a bad line so the rest cannot become another command.
 InputResult readInputLine(FILE *stream, char line[], size_t capacity) {

@@ -8,12 +8,12 @@
 #include "gen.h"
 #include "objectGame.h"
 #include "saveGame.h"
+
 // These names keep the health, damage and distance settings together.
 enum {
     HEALTH_BAR_WIDTH = 20,  // Each mark covers one twentieth of a full bar
     HUD_LINE_SIZE = 48,     // Space for one line of text and the last zero
     TALK_RADIUS = 4,        // How far away a bee can hear the player
-    STING_DAMAGE = 5,       // Health lost from one sting
     STAR_HEALTH = 5         // How much health a falling star gives back
 };
 
@@ -194,19 +194,32 @@ static EncounterView gameEncounterView(const GameState *game, unsigned previousB
     return view;
 }
 
-// This takes health away when a goblin bites. The torch halves the damage.
-static int goblinBite(GameState *game, const Dictionary3D *goblin) {
-    Player *player = &game->player;  // The player who was bitten
-    int damage = player->torch ? goblin->effect / 2 : goblin->effect;  // The damage from this bite
+// This shows the enemy's own three frames. The player's health falls on frame three.
+static void enemyTurn(GameState *game, ChatKind kind, int index) {
+    int before = game->player.health;  // The player's health before this enemy takes its turn
+    int lost = enemyAttack(game, kind, index);  // A defeated character does nothing
+    if (!lost) return;
 
-    damageHealth(&player->health, damage);
-    playScene(game, ACTION_BITE, "goblin",
-              player->torch ? "The torch weakens my bite!" : "I strike!", '\0');
-    return damage;
+    int bee = kind == BEE_DIALOGUE;  // Bees sting and goblins bite
+    char oldBar[HUD_LINE_SIZE], newBar[HUD_LINE_SIZE];  // Player health before and after the hit
+    char attacker[HUD_LINE_SIZE];  // The number and remaining health of this opponent
+    char reply[HUD_LINE_SIZE];     // What this opponent says while attacking
+    const char *line = bee ? "I sting back!" :
+                       game->player.torch ? "Fire weakens me!" : "I bite back!";
+    snprintf(reply, sizeof reply, "%s You lose %d HP.", line, lost);
+    formatHealthBar("You", before, PLAYER_MAX_HEALTH, oldBar);
+    formatHealthBar("You", game->player.health, PLAYER_MAX_HEALTH, newBar);
+    opponentBar(game, kind, index, 0, attacker);
+    const ActionScene scene = {
+        .speaker = bee ? "bee" : "goblin", .line = reply,
+        .beforeHealth = oldBar, .health = newBar, .target = attacker
+    };
+    printf("Turn %u - Enemy attack.\n", game->turn);
+    actionPlayScene(bee ? ACTION_STING : ACTION_BITE, game->turn, &scene);
 }
 
 // This checks what happens when the player lands on an object.
-static void applyEncounter(GameState *game) {
+static void applyEncounter(GameState *game, int fighting) {
     Player *player = &game->player;  // We use the player's current position
 
     // If two pictures share a space, we use the last one that still has an effect.
@@ -214,6 +227,18 @@ static void applyEncounter(GameState *game) {
                                         player->x, player->y);
 
     if (object == NULL) {
+        return;
+    }
+
+    // During a fight the goblin gets its bite in the enemy turn, never twice.
+    if (objectIsGoblin(object)) {
+        if (!fighting) {
+            int index = (int)(object - game->objects);  // The goblin under the player
+            int lost = enemyAttack(game, GOBLIN_DIALOGUE, index);  // This uses its first bite
+            playScene(game, ACTION_BITE, "goblin",
+                      player->torch ? "The torch weakens my bite!" : "I strike!", '\0');
+            printf("A goblin bites you (-%d).\n", lost);
+        }
         return;
     }
 
@@ -225,8 +250,6 @@ static void applyEncounter(GameState *game) {
         healHealth(&player->health, object->effect);
         playScene(game, ACTION_HEAL, NULL, NULL, '\0');
         printf("The chest heals you (+%d).\n", player->health - before);
-    } else if (objectIsGoblin(object)) {
-        printf("A goblin bites you (-%d).\n", goblinBite(game, object));
     } else if (strcmp(object->relation, "torch") == 0) {
         player->torch = 1;
         playScene(game, ACTION_TORCH, NULL, NULL, '\0');
@@ -262,17 +285,34 @@ static void moveStars(GameState *game) {
     }
 }
 
-// This checks the player's space, moves the bees and then moves the stars.
-static void gameAdvance(GameState *game, int charmedBee) {
+// Walking uses one picture for all the stings. In a fight each attacker gets its own turn.
+static void swarmSting(GameState *game) {
+    Player *player = &game->player;  // The player can be next to several bees
+    int count = npcCountAdjacent(game->swarm, NPC_COUNT, player->x, player->y);
+    if (count == 0) return;
+    int damage = STING_DAMAGE * count;  // Total damage from the swarm while walking
+    damageHealth(&player->health, damage);
+    playScene(game, ACTION_STING, "swarm", "We sting together!", '\0');
+    printf("The swarm stings you for %d (%d x %d bees)!\n", damage, STING_DAMAGE, count);
+}
+
+// One bit per bee tells us who we hit. Those bees can answer before they fly away.
+static void gameAdvance(GameState *game, int fighting, unsigned hitBees) {
     Player *player = &game->player;  // We check the player's health throughout the turn
 
     game->turn++;
-
-    // If a goblin already took the last health point, the turn ends here.
+    applyEncounter(game, fighting);
     if (player->health <= 0) return;
-    applyEncounter(game);
-    if (player->health <= 0) {
-        return;
+
+    if (fighting) {
+        // A nearby goblin can join a bee fight. A defeated goblin is out of reach.
+        int goblin = goblinInReach(game->objects, game->objectCount, player->x, player->y);
+        if (goblin >= 0) enemyTurn(game, GOBLIN_DIALOGUE, goblin);
+        // Live chat allows a bee to answer across the same distance as the player's spell.
+        for (int i = 0; i < NPC_COUNT && player->health > 0; i++) {
+            if (hitBees & (1u << i)) enemyTurn(game, BEE_DIALOGUE, i);
+        }
+        if (player->health <= 0) return;
     }
 
     // Picking up the torch can change what the bees do on this same turn.
@@ -280,25 +320,16 @@ static void gameAdvance(GameState *game, int charmedBee) {
         npcThink(&game->swarm[index], player->x, player->y, player->torch);
         npcMove(&game->swarm[index]);
     }
-    // We count how many bees can sting the player after they have all moved.
-    int adjacentBees = npcCountAdjacent(game->swarm, NPC_COUNT, player->x, player->y);
-    // A charm stops just that bee's sting for this turn. The others can still sting.
-    if (charmedBee >= 0 && charmedBee < NPC_COUNT &&
-        npcInReach(&game->swarm[charmedBee], player->x, player->y)) {
-        adjacentBees--;
+    if (fighting) {
+        // Only bees that did not already answer can sting after moving into reach.
+        for (int i = 0; i < NPC_COUNT && player->health > 0; i++) {
+            if (!(hitBees & (1u << i)) && npcInReach(&game->swarm[i], player->x, player->y))
+                enemyTurn(game, BEE_DIALOGUE, i);
+        }
+    } else {
+        swarmSting(game);
     }
-    if (adjacentBees > 0) {
-        int damage = STING_DAMAGE * adjacentBees;  // Damage from all the stings together
-        damageHealth(&player->health, damage);
-        playScene(game, ACTION_STING, "swarm", "We sting together!", '\0');
-        printf("The swarm stings you for %d (%d x %d bees)!\n",
-               damage, STING_DAMAGE, adjacentBees);
-    }
-    if (player->health <= 0) {
-        return;
-    }
-
-    moveStars(game);
+    if (player->health > 0) moveStars(game);
 }
 
 // This shows the bar the player picked up when an opponent reached zero health.
@@ -313,11 +344,9 @@ static void showDrop(const GameState *game, ChatKind kind, int index, const Comb
     playFight(game, kind, index, ACTION_DROP, "drop", message, hit);
 }
 
-// This lets a surviving goblin bite back once after a map or chat attack.
-static void biteBack(GameState *game, int index) {
-    int damage = goblinBite(game, &game->objects[index]);  // The torch halves the bite
-    printf("The goblin bites back (-%d).\n", damage);
-    if (game->player.torch) puts("Your torch weakens the bite.");
+// This labels the player's action with the same turn number as the enemy replies.
+static void announceAttack(const GameState *game, int action) {
+    printf("Turn %u - You use %s.\n", game->turn + 1u, actionById(action)->name);
 }
 
 // This lets the player fight the goblin in reach with the map key f.
@@ -331,34 +360,35 @@ static int gameFightGoblin(GameState *game, int index) {
     CombatResult hit = combatHit(game, GOBLIN_DIALOGUE, index, action);
     char result[HUD_LINE_SIZE];  // Show only the health the goblin actually lost
     if (!hit.damage) return 0;
+    announceAttack(game, action);
     snprintf(result, sizeof result, "The goblin lost %d HP.", hit.damage);
     playFight(game, GOBLIN_DIALOGUE, index, action, "you", result, &hit);
     printf("Goblin health: %d/%d.\n", hit.remaining, GOBLIN_MAX_HEALTH);
     if (hit.remaining == 0)
         showDrop(game, GOBLIN_DIALOGUE, index, &hit);
-    else
-        biteBack(game, index);
     return 1;
 }
 
 // This uses one swing for every bee in reach. Each bee gets its own roll and bar.
-static void gameAttack(GameState *game) {
-    int hitAny = 0;  // A swing can miss every bee and still use a turn
+static unsigned gameAttack(GameState *game) {
+    unsigned hitBees = 0;  // Each bit marks a bee hit by this swing
     int action = actionChooseCombat("player attack", game->turn);  // Slash or stab
+    announceAttack(game, action);
     playScene(game, action, "you", "I swing at the nearby bees.", '\0');
 
     for (int index = 0; index < NPC_COUNT; index++) {
         if (!npcInReach(&game->swarm[index], game->player.x, game->player.y)) continue;
         CombatResult hit = combatHit(game, BEE_DIALOGUE, index, action);
         char bar[HUD_LINE_SIZE];  // Show the new health even if two bees share a space
-        hitAny = 1;
+        hitBees |= 1u << index;
         printf("You hit bee %d with a %s for %d HP.\n",
                index + 1, actionById(action)->name, hit.damage);
         opponentBar(game, BEE_DIALOGUE, index, 0, bar);
         puts(bar);
         if (!hit.remaining) showDrop(game, BEE_DIALOGUE, index, &hit);
     }
-    if (!hitAny) printf("Your %s cuts empty air.\n", actionById(action)->name);
+    if (!hitBees) printf("Your %s cuts empty air.\n", actionById(action)->name);
+    return hitBees;
 }
 
 // These directions are used when we show the exits or give the player a hint.
@@ -602,7 +632,8 @@ static void showHelp(void) {
     puts("Use f to fight or g to talk to a goblin on this tile or one step away.");
     puts("m shortest route to a chest or torch. t talk to a nearby bee.");
     puts("c chat anywhere. Name a nearby bee or goblin to fight. Distant chat is a preview.");
-    puts("Live chat: attack, fight, charm, spell, cast luna. A defeat drops a health bar.");
+    puts("Live chat: attack, fight, slash, stab, charm, spell, luna or luma.");
+    puts("Survivors strike back, even after charm. Defeated enemies drop health.");
     puts("k lists NPC words and aliases. In chat, use /words.");
     puts("v replay chat. o save. l load. h last 10 commands. ? help. q quit.");
     puts("A valid move, j, an in-range f or a live chat hit costs one turn.");
@@ -712,9 +743,10 @@ static void showNpcWords(int freeChat) {
         panelLine("You can also say: charm goblin");
     }
     panelLine("talk   move   attack   charm   spell");
-    panelLine("Each live hit costs one turn.");
-    panelLine("Attack or fight hits for 10 or 20.");
-    panelLine("Charm drains 5 and stops one reply hit.");
+    panelLine("One turn per attack, including replies.");
+    panelLine("Attack, fight, stab or slash: 10 or 20.");
+    panelLine("Charm drains 5. Survivors fight back.");
+    panelLine("Sting: 5. Bite: 10, or 5 with a torch.");
     panelLine("Spell hits for 10. Luna or Luma for 15.");
     panelLine("Chant charm spell luna for one Luna hit.");
     panelLine("A defeat restores up to 15 health.");
@@ -790,7 +822,7 @@ static void fightReply(char reply[CHAT_TEXT_CAPACITY], ChatKind kind, int action
         snprintf(reply, CHAT_TEXT_CAPACITY, "You took my last %d HP! I dropped a health bar.",
                  hit->damage);
     } else if (action == ACTION_CHARM) {
-        snprintf(reply, CHAT_TEXT_CAPACITY, "Charmed! I lost %d HP. I won't %s this turn.",
+        snprintf(reply, CHAT_TEXT_CAPACITY, "You drained %d HP! I can still %s.",
                  hit->damage, kind == BEE_DIALOGUE ? "sting" : "bite");
     } else {
         const char *move = action == ACTION_LUMA ? "Luna" :
@@ -808,21 +840,18 @@ static int chatFight(GameState *game, const LiveChat *live, const char *line) {
     int action = live->last->action;  // The attack or spell we chose
     CombatResult hit = combatHit(game, kind, index, action);
     char reply[CHAT_TEXT_CAPACITY];  // The character's answer saved with the command
-    int charmedBee = -1;  // Other bees still get their usual turn
 
     if (!hit.damage) return 0;
+    announceAttack(game, action);
     fightReply(reply, kind, action, &hit);
     showReply(game, live, line, reply, &hit);
-    if (action == ACTION_CHARM) {
-        printf("Charm restored %d HP.\n", hit.drained);
-        if (kind == BEE_DIALOGUE) charmedBee = index;
-    }
+    if (action == ACTION_CHARM) printf("Charm restored %d HP.\n", hit.drained);
     if (hit.remaining == 0)
         showDrop(game, kind, index, &hit);
-    else if (kind == GOBLIN_DIALOGUE && action != ACTION_CHARM)
-        biteBack(game, index);
 
-    gameAdvance(game, charmedBee);
+    // Pick the same bee that was attacked, even when another bee is closer.
+    unsigned hitBees = kind == BEE_DIALOGUE ? 1u << index : 0u;
+    gameAdvance(game, 1, hitBees);
     if (game->player.health == 0 || !hit.remaining) return 0;
 
     // A wounded bee can fly away while the player is talking to it.
@@ -967,7 +996,7 @@ static int move(GameState *game, Command action) {
 }
 
 // This handles a map command and returns 1 if the player used a turn.
-static int mapCommand(GameState *game, Command action, EncounterView before) {
+static int mapCommand(GameState *game, Command action, EncounterView before, unsigned *hitBees) {
     switch (action) {
     case NORTH:
     case SOUTH:
@@ -975,7 +1004,7 @@ static int mapCommand(GameState *game, Command action, EncounterView before) {
     case EAST:
         return move(game, action);
     case ATTACK:
-        gameAttack(game);
+        *hitBees = gameAttack(game);
         return 1;
     case FIGHT:
         return gameFightGoblin(game, before.goblin);
@@ -1027,8 +1056,9 @@ int main(void) {
 
         EncounterView before = gameEncounterView(&game, 0);  // Who was close before this turn
         // The bees and stars only move if the player's command used a turn.
-        if (mapCommand(&game, action, before)) {
-            gameAdvance(&game, -1);
+        unsigned hitBees = 0;  // New turn, so no bee has taken a hit yet
+        if (mapCommand(&game, action, before, &hitBees)) {
+            gameAdvance(&game, action == ATTACK || action == FIGHT, hitBees);
             gameRender(&game, before);
         }
     }
