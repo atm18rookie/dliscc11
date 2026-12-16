@@ -9,6 +9,8 @@
 #include "objectGame.h"
 #include "saveGame.h"
 
+#ifndef BITSCENE_TEST  // This builds the game when we are not running the tests.
+
 // These names keep the health, damage and distance settings together.
 enum {
     HEALTH_BAR_WIDTH = 20,  // Each mark covers one twentieth of a full bar
@@ -1071,4 +1073,5 @@ int main(void) {
     return ferror(stdin) ? 1 : 0;
 }
 
+#endif
 

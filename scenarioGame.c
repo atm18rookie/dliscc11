@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "scenarioGame.h"
+#include "actionAnimation.h"
 #include "dreamSprite.h"
 #include "gen.h"
 

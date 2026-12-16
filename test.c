@@ -11,13 +11,14 @@
 
 #include "canvasCode.h"
 #include "gen.h"
-#include "player.h"
 #include "swarm.h"
 #include "objectGame.h"
 #include "dreamSprite.h"
 #include "saveGame.h"
+// The actions and scenes share one header.
 #include "actionAnimation.h"
-#include "scenarioGame.h"
+
+#ifdef BITSCENE_TEST  // This builds the test program instead of the game.
 
 static int failures = 0;  // How many checks failed
 static int checks = 0;  // How many checks have run
@@ -1552,6 +1553,91 @@ static int enterTestDirectory(wchar_t directory[MAX_PATH]) {
     return 0;
 }
 
+// This checks a fresh fight for each attack. Charm heals before the opponent hits back.
+static void testEnemyReplies(void) {
+    static const int actions[] = {  // The six ways to land a hit
+        ACTION_ATTACK, ACTION_SLASH, ACTION_STAB, ACTION_CHARM, ACTION_SPELL, ACTION_LUMA
+    };
+    GameState game;  // Start both fights at the same health and with the same first roll
+    char label[80];  // Name the action if a check fails
+
+    for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++) {
+        int action = actions[i];  // The player's attack in both fights
+        int gain = action == ACTION_CHARM ? 5 : 0;  // Only charm gives health on a nonfatal hit
+        gameInit(&game);
+        game.player.health = 60;
+        CombatResult hit = combatHit(&game, BEE_DIALOGUE, 0, action);  // The player's hit
+        uint32_t nextRoll = game.randomState;  // A sting or bite should not use an attack roll
+        snprintf(label, sizeof label, "bee stings back after %s", actionById(action)->name);
+        check(label, hit.damage > 0 && hit.remaining > 0 && hit.drained == gain &&
+              game.player.health == 60 + gain && enemyAttack(&game, BEE_DIALOGUE, 0) == 5 &&
+              game.player.health == 55 + gain && game.swarm[0].health == hit.remaining &&
+              game.randomState == nextRoll && game.turn == 0);
+
+        gameInit(&game);
+        game.player.health = 60;
+        hit = combatHit(&game, GOBLIN_DIALOGUE, 1, action);
+        nextRoll = game.randomState;
+        snprintf(label, sizeof label, "goblin bites back after %s", actionById(action)->name);
+        check(label, hit.damage > 0 && hit.remaining > 0 && hit.drained == gain &&
+              game.player.health == 60 + gain && enemyAttack(&game, GOBLIN_DIALOGUE, 1) == 10 &&
+              game.player.health == 50 + gain && game.objects[1].health == hit.remaining &&
+              game.randomState == nextRoll && game.turn == 0);
+    }
+}
+
+// This checks who can attack and prevents a last hit from taking more health than is left.
+static void testEnemyLimits(void) {
+    GameState game, before;  // Compare the whole game when the attacker is invalid
+    gameInit(&game);
+    memcpy(&before, &game, sizeof game);
+    check("a reply needs a game and a real attacker",
+          !enemyAttack(NULL, BEE_DIALOGUE, 0) && !enemyAttack(&game, GENERAL_CHAT, 0) &&
+          !enemyAttack(&game, (ChatKind)99, 1) && !enemyAttack(&game, GOBLIN_DIALOGUE, 0) &&
+          !enemyAttack(&game, GOBLIN_DIALOGUE, 7));
+    check("bad enemy numbers leave the game alone",
+          !enemyAttack(&game, BEE_DIALOGUE, -1) && !enemyAttack(&game, BEE_DIALOGUE, NPC_COUNT) &&
+          !enemyAttack(&game, GOBLIN_DIALOGUE, -1) &&
+          !enemyAttack(&game, GOBLIN_DIALOGUE, game.objectCount) &&
+          !memcmp(&game, &before, sizeof game));
+
+    check("a bite uses the goblin's first encounter",
+          game.objects[1].alive && enemyAttack(&game, GOBLIN_DIALOGUE, 1) == 10 &&
+          !game.objects[1].alive && game.player.health == 90);
+    game.turn++;
+    game.player.torch = 1;
+    check("a torch halves the next bite but not a bee sting",
+          enemyAttack(&game, GOBLIN_DIALOGUE, 1) == 5 && game.player.health == 85 &&
+          enemyAttack(&game, BEE_DIALOGUE, 0) == 5 && game.player.health == 80);
+
+    game.player.health = 40;
+    game.swarm[0].health = 5;
+    game.objects[1].health = 15;
+    check("a defeated bee cannot take back its charm or drop",
+          combatHit(&game, BEE_DIALOGUE, 0, ACTION_CHARM).recovered == 15 &&
+          !enemyAttack(&game, BEE_DIALOGUE, 0) && game.player.health == 60);
+    check("a goblin defeated by Luna cannot bite back",
+          combatHit(&game, GOBLIN_DIALOGUE, 1, ACTION_LUMA).recovered == 15 &&
+          !enemyAttack(&game, GOBLIN_DIALOGUE, 1) && game.player.health == 75);
+    game.swarm[1].alive = 0;
+    game.swarm[2].health = 0;
+    check("a sting needs both a living bee and positive health",
+          !enemyAttack(&game, BEE_DIALOGUE, 1) && !enemyAttack(&game, BEE_DIALOGUE, 2) &&
+          game.player.health == 75);
+
+    gameInit(&game);
+    game.player.health = 3;
+    check("the last sting only takes the remaining three",
+          enemyAttack(&game, BEE_DIALOGUE, 0) == 3 && !game.player.health);
+    memcpy(&before, &game, sizeof game);
+    check("no one attacks after the player runs out of health",
+          !enemyAttack(&game, BEE_DIALOGUE, 1) && !enemyAttack(&game, GOBLIN_DIALOGUE, 1) &&
+          !memcmp(&game, &before, sizeof game));
+    game.player.health = 1;
+    check("the last bite only takes the remaining one",
+          enemyAttack(&game, GOBLIN_DIALOGUE, 1) == 1 && !game.player.health);
+}
+
 // This runs the tests in their own folder and reports how many passed.
 int main(void) {
     wchar_t original[MAX_PATH], directory[MAX_PATH];  // The starting folder and the test folder
@@ -1588,6 +1674,8 @@ int main(void) {
     testChatReplies();
     testCombatTargets();
     testCombatHealth();
+    testEnemyReplies();
+    testEnemyLimits();
     testChat();
     testPanel();
     testActions();
@@ -1600,4 +1688,6 @@ int main(void) {
     printf("%d/%d checks passed.\n", checks - failures, checks);
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
+
+#endif
 

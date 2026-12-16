@@ -5,10 +5,9 @@
 #include <stdint.h>
 
 #include "dreamSprite.h"
-#include "gen.h"
+#include "gen.h"              // Player and the command size are defined here.
 #include "objectGame.h"
-#include "player.h"
-#include "scenarioGame.h"
+#include "actionAnimation.h"  // The scene types include the picture saved between turns.
 #include "swarm.h"
 
 #define HISTORY_CAPACITY 10                   // The game remembers up to 10 commands

@@ -5,8 +5,8 @@
 
 #include "dreamSprite.h"
 #include "gen.h"
+// The actions and scenes share one header.
 #include "actionAnimation.h"
-#include "scenarioGame.h"
 
 // This uses the seed and the spot in the picture to get a number for one pixel.
 // The unsigned number can wrap around, so nearby spots can get different marks.
